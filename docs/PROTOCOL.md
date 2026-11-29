@@ -44,6 +44,16 @@ There are two interfaces. They are independent: the robot never needs the laptop
 | `wifi_scan` | | `wifi_scan` event |
 | `turn_text` | `text`, `lang` | sends text to the gateway as if spoken; shows/plays the reply |
 | `read` | `text` (≤600 B), `rtl`, `ms` | shows text the way answers are shown without a speaker (SPEAKING + scrolling text) |
+| `distance` | | `distance` event: `present`, `state` (unknown/clear/obstacle/stale/fault), `mm` (or `"far"`), thresholds, counters |
+| `drive_auth` | `on` | authorizes motor control. **Outputs are simulated in this firmware**; ack detail `simulated_outputs` |
+| `drive` | `x`, `y` (−1..1), `lt`, `rt` (0..1), `src` (console/app/voice/pad1/pad2) | one stick sample for MotorSafety; send ≥ 5 per second or the motors stop after 250 ms. Ack `err`: `locked`, `need_neutral`, `conflict`, `estopped`, `game_mode`, `not_allowed`, `invalid` |
+| `estop` | `on` (default true; false = clear) | emergency stop, latched; driving needs a clear and a neutral stick |
+| `action` | `name` + its arguments | allowlisted hardware action (docs/BMO_EXPANSION_PLAN.md §7); ack ok for success/pending; `action` event with `status` (success/failure/unavailable/pending/rejected) and `code` |
+
+Motion events: `{"evt":"motors","sim":true,"state":"driving","owner":"console","l":-55,"r":-55}`
+(percent of full duty, simulated), with `stop` (timeout, obstacle, range_unsafe, estop,
+disconnected, ...) and `forward_blocked` when forward motion was refused. `status` now includes
+`motion` (state, authorized, `outputs: "simulated"`, l, r) and `distance` (present, state, mm).
 
 **Settings keys** (`config`): `wifi_ssid` (≤32), `wifi_pass` (8–63, secret), `gateway_url`
 (`https://…`; `http://` only to private LAN IPs for development), `device_token` (16–128 chars
@@ -158,6 +168,16 @@ to the device) and the speech is synthesised during the GET, so a repeat fetch w
 possible (same device only). Audio is capped at 4 MB. Errors: 429 `{"error":"tts_rate_limited"}`
 when the voice service's quota is used up, 500/502 for other provider failures, 404 for an unknown
 or expired id. Firmware ≥ 0.4.0 then shows `long_text` instead (turn event `audio_failed`).
+
+### `POST /v1/diag/speech` — voice check (device token required)
+
+Body `{"lang": "ar" | "en", "audio": true|false}`. Tries every configured voice for that language
+with a short fixed sentence (one speech request each; rate-limited like a turn). Reply:
+`{"lang", "speaks", "voices": [{"order", "provider", "model", "ok", "duration_ms" | "error", "hint", "ms"}],
+"note", "audio"?: {"format": "pcm_s16le", "sample_rate", "data": base64}}`. Error codes are the
+provider codes (`tts_terms_required`, `tts_rate_limited`, `tts_auth_failed`, `tts_model_not_found`,
+`tts_http_400`, ...); no key or provider message text is ever returned.
+`python tools/gateway_client.py --url ... --token ... --speech-test ar` calls it and saves a WAV.
 
 ### `GET /healthz`
 

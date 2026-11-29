@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "action_registry.h"
 #include "robot_types.h"
 
 namespace robot {
@@ -42,6 +43,11 @@ enum class CmdType : uint8_t {
   TurnText,   // send text to the AI gateway as if it had been spoken (tests network+TTS+speaker)
   Loopback,   // record N ms then play it back (mic + speaker check by ear)
   Read,       // show a full answer as scrolling text (the no-speaker output mode)
+  Drive,      // simulated drive input {x, y, lt, rt, src} -> motor safety (outputs are simulated)
+  DriveAuth,  // authorize / lock motor control {on}
+  EStop,      // emergency stop {on: true = stop (default), false = clear}
+  Distance,   // report the VL53L0X distance monitor
+  Action,     // run an allowlisted hardware action {name, ...args} (action_registry.h)
   kCount
 };
 const char* toString(CmdType t);
@@ -61,6 +67,8 @@ struct DebugCommand {
   char value[kMaxValueBytes + 1] = {0};  // show value / turn_text language
   char key[kMaxKeyBytes + 1] = {0};      // config key
   char longText[kMaxLongTextBytes + 1] = {0};  // read
+  float x = 0, y = 0, lt = 0, rt = 0;          // drive
+  ActionRequest action;                        // action
 };
 
 enum class ParseError : uint8_t {

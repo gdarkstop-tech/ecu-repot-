@@ -83,6 +83,9 @@ Robot::Robot(IRobotPlatform& platform, const StateConfig& cfg) : platform_(platf
 void Robot::begin(uint32_t now) {
   sm_.begin(now);
   lastNow_ = now;
+  motion_.begin(now);  // motors off until start-up has finished AND control is authorized
+  motionInit_ = false;
+  bindCoreActions();
   emitHello();
 }
 
@@ -114,6 +117,7 @@ void Robot::tick(uint32_t now) {
     if (sm_.state() == RobotState::Learning) sm_.request(RobotState::Idle, now);
   }
   if (selftestStep_) tickSelftest(now);
+  tickMotion(now);
 }
 
 // ------------------------------------------------------------------ debug link
@@ -234,6 +238,13 @@ void Robot::handleCommand(const DebugCommand& cmd, uint32_t now) {
       ack(cmd.id, true, nullptr, nullptr);
       startSelftest(now);
       return;
+    case CmdType::Drive:
+    case CmdType::DriveAuth:
+    case CmdType::EStop:
+    case CmdType::Distance:
+    case CmdType::Action:
+      handleMotionCommand(cmd, now);
+      return;
     default: {
       char err[48] = {0};
       bool ok = platform_.runCommand(cmd, err, sizeof(err));
@@ -299,6 +310,17 @@ void Robot::emitStatus(uint32_t now) {
   gw["token_set"] = info.tokenSet;  // the token itself is never reported
   doc["lang"] = info.lang;
   doc["child_age"] = info.childAge;
+  JsonObject mo = doc["motion"].to<JsonObject>();
+  mo["state"] = toString(motion_.state());
+  mo["authorized"] = motion_.authorized();
+  mo["outputs"] = "simulated";  // no motor driver is connected or driven in this firmware
+  mo["l"] = motion_.output().left;
+  mo["r"] = motion_.output().right;
+  JsonObject rg = doc["distance"].to<JsonObject>();
+  rg["present"] = range_.present();
+  rg["state"] = toString(range_.state(now));
+  if (range_.mm() == DistanceMonitor::kFar) rg["mm"] = "far";
+  else rg["mm"] = range_.mm();
   emitDoc(platform_, doc);
 }
 

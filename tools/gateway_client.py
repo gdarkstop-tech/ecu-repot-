@@ -5,6 +5,7 @@
     python tools/gateway_client.py --url ... --token ... --no-speaker --text "let's do math" --text "12"
     python tools/gateway_client.py --url ... --token ... --wav question.wav     (16-bit mono WAV)
     python tools/gateway_client.py --url ... --token ... --tone 1.5            (synthetic 1.5 s sound)
+    python tools/gateway_client.py --url ... --token ... --speech-test ar      (why Arabic is / is not spoken)
 
 Several --text turns form one conversation: like the robot, each request sends back the
 context token ("ctx") of the previous reply, so the gateway remembers the conversation even
@@ -42,6 +43,8 @@ def main() -> int:
     g.add_argument("--text", action="append", help="one turn; repeat for a conversation")
     g.add_argument("--wav")
     g.add_argument("--tone", type=float)
+    g.add_argument("--speech-test", choices=["ar", "en"],
+                   help="try each configured voice for this language; saves speech_test_<lang>.wav")
     ap.add_argument("--lang", default="auto")
     ap.add_argument("--age", default="6")
     ap.add_argument("--no-speaker", action="store_true", help="text-only answers (robot without a speaker)")
@@ -62,6 +65,27 @@ def main() -> int:
 
         if not args.token:
             sys.exit("device token required (--token or ROBOT_TOKEN)")
+        if args.speech_test:
+            r = c.post(f"{base}/v1/diag/speech", headers={"Authorization": f"Bearer {args.token}"},
+                       json={"lang": args.speech_test, "audio": True})
+            print(f"HTTP {r.status_code}")
+            try:
+                b = r.json()
+            except ValueError:
+                print(r.text[:500])
+                return 1
+            audio = b.pop("audio", None)
+            print(json.dumps(b, indent=2, ensure_ascii=False))
+            if audio:
+                import base64
+                name = f"speech_test_{args.speech_test}.wav"
+                with wave.open(name, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(audio["sample_rate"])
+                    w.writeframes(base64.b64decode(audio["data"]))
+                print(f"saved {name}: play it to hear the voice the robot would use")
+            return 0 if b.get("speaks") else 1
         headers = {"Authorization": f"Bearer {args.token}", "X-Robot-Lang": args.lang, "X-Robot-Age": args.age}
         if args.no_speaker:
             headers["X-Robot-Output"] = "text"

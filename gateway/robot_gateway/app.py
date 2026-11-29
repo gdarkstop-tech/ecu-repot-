@@ -32,6 +32,7 @@ from .providers.factory import build_llm, build_stt, build_tts
 from .sealing import Sealer, resolve_context_secret
 from .speech import StoredSpeech, TicketSpeech, valid_turn_id
 from .state import AudioStore, RateLimiter, SessionStore
+from .voice_check import check_voices
 
 log = logging.getLogger("gateway")
 
@@ -225,6 +226,25 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         session, mem = memory.load(dev.id, x_robot_context)
         result = await run_in_threadpool(run_or_502, pipeline.run_text, session, text, lang, age, output)
         return finish(dev, session, mem, result)
+
+    @app.post("/v1/diag/speech")
+    async def speech_check(request: Request, dev: Device = Depends(device_auth)) -> JSONResponse:
+        """Which voice speaks this language, and if none: the provider's error code and the fix."""
+        if not limiter.allow(dev.id):
+            raise HTTPException(429, {"error": "rate_limited"})
+        raw = await _read_limited(request, 256)
+        try:
+            data = json.loads(raw or b"{}")
+            assert isinstance(data, dict)
+        except (ValueError, AssertionError):
+            raise HTTPException(400, {"error": "expected_json"}) from None
+        lang = data.get("lang", "ar")
+        if lang not in ("en", "ar"):
+            raise HTTPException(400, {"error": "lang_must_be_en_or_ar"})
+        body = await run_in_threadpool(check_voices, tts, lang, bool(data.get("audio", False)))
+        log.info("speech check device=%s lang=%s speaks=%s codes=%s", dev.id, lang, body["speaks"],
+                 [v.get("error", "ok") for v in body["voices"]])
+        return JSONResponse(body)
 
     @app.get("/v1/turns/{turn_id}/audio")
     def turn_audio_fetch(turn_id: str, dev: Device = Depends(device_auth)) -> Response:

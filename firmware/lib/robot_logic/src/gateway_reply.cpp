@@ -33,7 +33,7 @@ bool isSafeContextToken(const char* t, size_t cap) {
 
 // Moods a reply may ask for. System faces (speaking, listening, muted, error, offline, boot...)
 // are decided by the robot itself, never by the gateway.
-static bool allowedEmotion(Expression e) {
+bool isReplyMood(Expression e) {
   switch (e) {
     case Expression::Happy: case Expression::Sad: case Expression::Surprised: case Expression::Idle:
     case Expression::Thinking: case Expression::Excited: case Expression::Proud: case Expression::Worried:
@@ -77,7 +77,7 @@ bool parseGatewayReply(const char* body, size_t len, GatewayReply& out, char* au
     }
   }
   Expression e;
-  r.emotion = (parseExpression(doc["emotion"] | "happy", e) && allowedEmotion(e)) ? e : Expression::Happy;
+  r.emotion = (parseExpression(doc["emotion"] | "happy", e) && isReplyMood(e)) ? e : Expression::Happy;
   // Optional: how long the mood stays after speaking (a reaction the child asked for lingers).
   // Bounded so a reply can never freeze the face.
   int64_t emotionMs = doc["emotion_ms"] | (int64_t)0;

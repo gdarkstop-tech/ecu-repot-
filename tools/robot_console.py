@@ -12,6 +12,11 @@ Console commands (anything starting with '{' is sent as raw JSON):
     set <key> <value>   (wifi_ssid, gateway_url, lang, child_age, volume, mic_gain, oled_driver, mic_channel,
                          speaker on|off, screen light|dark)
     secret <key>        (wifi_pass / device_token, typed hidden)
+    distance            VL53L0X reading (state clear / obstacle / stale / fault)
+    drive_auth on|off   authorize the SIMULATED motor outputs (no motor pin is driven by this firmware)
+    drive <x> <y> [s]   hold the stick at x,y (-1..1) for s seconds (default 1), sent at 20 Hz
+    estop | estop off   emergency stop / clear it
+    action <name> [k=v ...]   e.g. action move_robot direction=forward ms=800 | action read_distance
     reboot | quit
 """
 from __future__ import annotations
@@ -128,6 +133,30 @@ def repl(link: RobotLink) -> None:
             link.send("config", key=key, value=value)
         elif cmd == "secret":
             link.send("config", key=rest, value=getpass.getpass(f"{rest} (hidden): "))
+        elif cmd == "drive_auth":
+            link.send("drive_auth", on=rest != "off")
+        elif cmd == "estop":
+            link.send("estop", on=rest != "off")
+        elif cmd == "drive":
+            parts = rest.split()
+            try:
+                x, y = float(parts[0]), float(parts[1])
+                secs = float(parts[2]) if len(parts) > 2 else 1.0
+            except (IndexError, ValueError):
+                print("  usage: drive <x> <y> [seconds]")
+                continue
+            end = time.monotonic() + min(secs, 10.0)
+            while time.monotonic() < end:  # like a controller: a fresh command every 50 ms
+                link.send("drive", x=x, y=y)
+                time.sleep(0.05)
+            link.send("drive", x=0, y=0)
+        elif cmd == "action":
+            name, *pairs = rest.split()
+            params: dict = {"name": name}
+            for kv in pairs:
+                k, _, v = kv.partition("=")
+                params[k] = int(v) if v.lstrip("-").isdigit() else v
+            link.send("action", **params)
         elif cmd == "loopback":
             print("  speak after the beep...")
             link.send("loopback", ms=3000)

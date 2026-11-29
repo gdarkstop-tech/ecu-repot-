@@ -1,0 +1,204 @@
+"""Multilingual voices: per-language chains with fallback, the optional Gemini voice (MOCKED API),
+and the /v1/diag/speech voice check. No real provider is called and no real key is used."""
+import base64
+import io
+import json
+import logging
+import math
+import struct
+import wave
+
+import httpx
+from fastapi.testclient import TestClient
+
+from conftest import AUTH, TOKEN
+from robot_gateway.app import create_app
+from robot_gateway.config import Settings
+from robot_gateway.devices import DeviceRegistry, hash_token
+from robot_gateway.providers.base import ProviderError, Speech
+from robot_gateway.providers.factory import build_tts
+from robot_gateway.providers.gemini_tts import GeminiTTS
+from robot_gateway.providers.groq_tts import GroqOrpheusTTS
+from robot_gateway.providers.mock import MockLLM, MockSTT
+from robot_gateway.providers.multilingual import MultilingualTTS
+from robot_gateway.speech import TicketSpeech
+from robot_gateway.sealing import Sealer
+
+FAKE_KEY = "gsk_FAKE_TEST_KEY_never_valid"
+
+
+def tone_pcm(seconds=0.3, rate=24000, amp=6000) -> bytes:
+    return b"".join(struct.pack("<h", int(amp * math.sin(2 * math.pi * 300 * i / rate)))
+                    for i in range(int(seconds * rate)))
+
+
+def wav_of(pcm: bytes, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+class Voice:
+    """A scripted voice: returns audio at `rate`, or raises the given provider error."""
+
+    def __init__(self, name, rate=24000, error=None):
+        self.name, self.rate, self.error, self.calls = name, rate, error, []
+
+    def synthesize(self, text, language):
+        self.calls.append(language)
+        if self.error:
+            raise ProviderError(self.error, retryable=False)
+        return Speech(tone_pcm(0.2, self.rate), self.rate)
+
+
+# ------------------------------------------------------------------ router
+def test_arabic_falls_back_when_the_first_voice_refuses_and_english_is_untouched():
+    groq_ar = Voice("groq", error="tts_terms_required")
+    gemini = Voice("gemini", rate=24000)
+    groq_en = Voice("groq_en")
+    tts = MultilingualTTS({"en": [groq_en], "ar": [groq_ar, gemini]})
+    sp = tts.synthesize("مرحبا", "ar")
+    assert sp.pcm and sp.sample_rate == 24000
+    assert groq_ar.calls == ["ar"] and gemini.calls == ["ar"]
+    tts.synthesize("hello", "en")
+    assert groq_en.calls == ["en"] and gemini.calls == ["ar"]  # English never touches the Arabic chain
+
+
+def test_every_voice_is_converted_to_one_rate_and_errors_surface_when_all_fail():
+    tts = MultilingualTTS({"en": [Voice("a", rate=16000)], "ar": [Voice("b", error="tts_rate_limited"),
+                                                                     Voice("c", error="tts_auth_failed")]})
+    sp = tts.synthesize("hi", "en")
+    assert sp.sample_rate == 24000 and abs(len(sp.pcm) / 2 / 24000 - 0.2) < 0.01  # 16 kHz -> 24 kHz
+    try:
+        tts.synthesize("مرحبا", "ar")
+        raise AssertionError("expected an error")
+    except ProviderError as exc:
+        assert exc.code == "tts_auth_failed"
+    assert "en: a" in tts.model and "ar: b -> c" in tts.model
+
+
+def test_default_configuration_keeps_the_single_voice(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    assert isinstance(build_tts(Settings(tts_provider="groq")), GroqOrpheusTTS)  # unchanged behaviour
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini")
+    multi = build_tts(Settings(tts_provider="groq", tts_provider_ar="gemini", tts_fallback_ar="groq"))
+    assert isinstance(multi, MultilingualTTS)
+    assert [t.name for t in multi.chain("ar")] == ["gemini", "groq"]
+    assert [t.name for t in multi.chain("en")] == ["groq"]
+    assert multi.chain("en")[0] is multi.chain("ar")[1]  # one Groq client, not two
+
+
+def test_serverless_tickets_use_the_router_rate():
+    tts = MultilingualTTS({"en": [Voice("a")], "ar": [Voice("b", rate=22050)]})
+    ts = TicketSpeech(tts, Sealer(b"k" * 32, "audio"), 120)
+    info = ts.deliver("robot-1", "مرحبا بك يا صديقي", "ar")
+    assert info["sample_rate"] == 24000
+    pcm, rate = ts.fetch(info["path"].split("/")[3], "robot-1")
+    assert rate == 24000 and b"".join(pcm)
+
+
+# ------------------------------------------------------------------ Gemini (mocked API)
+class FakeGemini:
+    def __init__(self, mode="l16"):
+        self.mode, self.requests = mode, []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        self.requests.append(req)
+        if self.mode == "429":
+            return httpx.Response(429, json={"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                                       "message": "quota for project 123456 exceeded"}})
+        if self.mode == "401":
+            return httpx.Response(403, json={"error": {"status": "PERMISSION_DENIED", "message": "bad key"}})
+        if self.mode == "empty":
+            return httpx.Response(200, json={"id": "x", "steps": []})
+        pcm = tone_pcm(0.25)
+        data = wav_of(pcm, 24000) if self.mode == "wav" else pcm
+        return httpx.Response(200, json={"id": "int_1", "steps": [{"type": "model_output", "content": [
+            {"type": "audio", "mime_type": "audio/l16", "data": base64.b64encode(data).decode()}]}]})
+
+
+def gemini(fake, **kw):
+    return GeminiTTS("fake-gemini-key", transport=httpx.MockTransport(fake), **kw)
+
+
+def test_gemini_request_shape_egyptian_arabic_and_pcm_parsing():
+    fake = FakeGemini()
+    sp = gemini(fake).synthesize("أهلا يا صاحبي، عامل إيه؟", "ar")
+    assert sp.sample_rate == 24000 and abs(len(sp.pcm) / 2 / 24000 - 0.25) < 0.01
+    req = fake.requests[0]
+    assert req.url.path.endswith("/v1beta/interactions")
+    assert req.headers["x-goog-api-key"] == "fake-gemini-key" and "authorization" not in req.headers
+    body = json.loads(req.content)
+    assert body["model"] == "gemini-3.8-flash-tts"
+    assert body["input"][0]["content"][0]["text"] == "أهلا يا صاحبي، عامل إيه؟"
+    assert body["response_format"] == {"type": "audio", "mime_type": "audio/l16", "sample_rate": 24000}
+    assert body["generation_config"]["speech_config"] == [{"voice": "Kore", "language": "ar-EG"}]
+
+
+def test_gemini_wav_answers_and_errors_map_to_codes(caplog):
+    assert gemini(FakeGemini("wav")).synthesize("hello", "en").pcm
+    caplog.set_level(logging.INFO)
+    for mode, code in (("429", "tts_rate_limited"), ("401", "tts_auth_failed"), ("empty", "tts_bad_audio")):
+        try:
+            gemini(FakeGemini(mode)).synthesize("hello", "en")
+            raise AssertionError("expected an error")
+        except ProviderError as exc:
+            assert exc.code == code
+    assert "fake-gemini-key" not in caplog.text and "123456" not in caplog.text  # no key, no provider text
+
+
+def test_gemini_language_can_be_omitted():
+    fake = FakeGemini()
+    gemini(fake, languages={"ar": ""}).synthesize("مرحبا", "ar")
+    assert json.loads(fake.requests[0].content)["generation_config"]["speech_config"] == [{"voice": "Kore"}]
+
+
+# ------------------------------------------------------------------ the voice check endpoint
+def client_with(tts) -> TestClient:
+    reg = DeviceRegistry(None, f"robot-1:{hash_token(TOKEN)}")
+    return TestClient(create_app(Settings(), stt=MockSTT(), llm=MockLLM(), tts=tts, registry=reg,
+                                 stateless=True, context_secret=b"s" * 32))
+
+
+def test_voice_check_names_the_reason_and_the_fix(caplog):
+    caplog.set_level(logging.INFO)
+    tts = MultilingualTTS({"en": [Voice("groq")], "ar": [Voice("groq", error="tts_terms_required"), Voice("gemini")]})
+    c = client_with(tts)
+    b = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "ar", "audio": True}).json()
+    assert b["lang"] == "ar" and b["speaks"] is True
+    first, second = b["voices"]
+    assert first["ok"] is False and first["error"] == "tts_terms_required" and "accept" in first["hint"]
+    assert second["ok"] is True and second["provider"] == "gemini" and second["duration_ms"] > 100
+    assert b["audio"]["sample_rate"] == 24000 and base64.b64decode(b["audio"]["data"])
+    assert "robot's speaker must still be checked" in b["note"]
+    assert TOKEN not in caplog.text
+
+
+def test_voice_check_with_real_groq_client_and_mocked_api_terms_error():
+    def fake(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        if body["model"] == "canopylabs/orpheus-arabic-saudi":
+            return httpx.Response(400, json={"error": {"message": "The model requires terms acceptance",
+                                                       "type": "invalid_request_error",
+                                                       "code": "model_terms_required"}})
+        return httpx.Response(200, content=wav_of(tone_pcm(0.2), 24000), headers={"content-type": "audio/wav"})
+
+    groq = GroqOrpheusTTS(FAKE_KEY, transport=httpx.MockTransport(fake))
+    c = client_with(groq)
+    ar = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "ar"}).json()
+    assert ar["speaks"] is False and ar["voices"][0]["error"] == "tts_terms_required"
+    assert "orpheus-arabic-saudi" in ar["voices"][0]["model"] and "lulwa" in ar["voices"][0]["model"]
+    en = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "en"}).json()
+    assert en["speaks"] is True and "audio" not in en  # audio only when asked for
+    assert FAKE_KEY not in json.dumps(ar) + json.dumps(en)
+
+
+def test_voice_check_needs_a_device_token_and_a_valid_language():
+    c = client_with(Voice("x"))
+    assert c.post("/v1/diag/speech", json={"lang": "ar"}).status_code == 401
+    assert c.post("/v1/diag/speech", headers=AUTH, json={"lang": "fr"}).status_code == 400
+    assert c.post("/v1/diag/speech", headers=AUTH, content=b"not json").status_code == 400

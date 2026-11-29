@@ -35,7 +35,15 @@
 #define PIN_AMP_DIN 17
 #define PIN_AMP_SD 18   // amplifier enable: HIGH = on (left channel), LOW = shutdown
 
+// ---------------------------------------------------------------- distance sensor (used since 0.7.0)
+// VL53L0X at 0x29 on the I2C bus above. XSHUT (GPIO14) is NOT driven: the breakout keeps it on.
+
 // ---------------------------------------------------------------- planned, not used yet
+// Nothing below is driven by any firmware in this repository (motor outputs are SIMULATED).
+// 2026-11 controller plan proposed motors on GPIO10-13 and the servo on GPIO47. NOT adopted:
+// GPIO10-13 are the FSPI pins reserved for the SPI bus (MicroSD now, the 3.5" ILI9488 TFT later).
+// Recommendation (awaiting the owner's decision): motors 39-42, servo 21, GPIO47 = TFT DC.
+// See docs/BMO_EXPANSION_PLAN.md section 2.
 // MicroSD (SPI, ESP32-S3 FSPI default pins)
 #define PIN_SD_CS 10
 #define PIN_SD_MOSI 11

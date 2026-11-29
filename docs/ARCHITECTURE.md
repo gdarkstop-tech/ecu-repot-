@@ -141,6 +141,27 @@ offline stay the robot's own) and ask for `emotion_ms` ≤ 10 s; the firmware re
 it speaks, the robot keeps the mood's eyes and marks with a talking mouth; when the child starts
 talking again, the reaction gives way to the listening face at once.
 
+**ADR-15 — Motor safety is local, deterministic and the only path to the wheels.** A drive request
+from a controller, the console, a voice action or (later) the app goes through `MotorSafety`, which
+runs in the main loop and never waits for the network: init lock, explicit authorization, latched
+e-stop from any source, neutral stick after every (re)connect/timeout, 250 ms command timeout, one
+owner at a time (controller 2 never drives), game lock, speed/acceleration limits, and forward
+motion only while the distance monitor reports a fresh, filtered Clear (stale, invalid or missing =
+unsafe). In this prototype the outputs are simulated; physical PWM needs a reviewed later build,
+an external motor supply and authorization. Pin choice for motors is open (BMO_EXPANSION_PLAN §2).
+
+**ADR-16 — Hardware actions only through an allowlisted registry.** Voice, AI, games and the
+console request typed actions (`move_robot`, `capture_photo`, `open_game`...) with range-checked
+arguments; nothing else (no GPIO numbers, no code) is accepted. Each run returns success /
+failure / unavailable / pending / rejected with a code, so no reply can claim an action that did
+not happen; motion still passes MotorSafety.
+
+**ADR-17 — Voices per language, with diagnosis.** Text-to-speech providers are chained per language
+(`TTS_PROVIDER_AR`, `TTS_FALLBACK_*`), normalised to one rate; the default single-voice setup is
+unchanged. `/v1/diag/speech` reports each voice's provider error code and the fix, without secrets,
+so a silent language is diagnosed from the owner's own deployment. Providers stay opt-in; none is
+switched to a paid plan by the gateway.
+
 ## Security and privacy
 
 - **No cloud keys on the robot.** Device token stored in NVS; write-only over USB; never printed.

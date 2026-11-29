@@ -299,6 +299,44 @@ and Groq's error type/code — never your key and never the child's words:
 | `-> tts_terms_required` | Groq wants the Orpheus terms accepted in its console | Text instead of voice | Open the model in console.groq.com Playground once and accept |
 | `-> llm_model_not_found` | `GROQ_LLM_MODEL` misspelled or retired | Friendly "rest" answer | Fix the model name, redeploy |
 
+## Part H — The robot shows Arabic but does not SAY it (gateway 0.7.0)
+
+The gateway already asks Groq's Arabic voice (`canopylabs/orpheus-arabic-saudi`, voice `lulwa`)
+for every Arabic answer. When Groq refuses, the robot falls back to the face and short text. To
+see Groq's exact reason from YOUR deployment (your key stays in Vercel):
+
+1. Wait for the 0.7.0 deployment (or redeploy), then on the laptop:
+
+   ```bash
+   python tools/gateway_client.py --url https://robot-gateway.vercel.app --token rbt_... --speech-test ar
+   ```
+
+2. Read `voices[0]`:
+
+   | `error` | Fix |
+   |---|---|
+   | `tts_terms_required` | console.groq.com → **Playground** → choose `canopylabs/orpheus-arabic-saudi` → accept the terms (an org admin must do it; the English model's acceptance does not cover Arabic). Run the test again. |
+   | `tts_rate_limited` | The free daily speech quota is used up; try tomorrow (or add a fallback voice, step 4). |
+   | `tts_auth_failed` | `GROQ_API_KEY` is refused: fix it in Vercel, redeploy. |
+   | `tts_model_not_found` / `tts_http_400` | A wrong `GROQ_TTS_MODEL_AR` / `GROQ_TTS_VOICE_AR`: delete those variables to use the defaults. |
+   | `"ok": true` | The gateway speaks Arabic: listen to the saved `speech_test_ar.wav`. If the robot is still silent, the problem is on the robot side — run `ask مرحبا` in `robot_console.py` and send me the output. |
+
+3. `--speech-test en` checks the English voice the same way (it should keep working unchanged).
+4. Optional — Egyptian Arabic or a fallback: create a Gemini API key in Google AI Studio (check its
+   free-tier limits and data-use terms first) and add in Vercel:
+
+   | Key | Value | Meaning |
+   |---|---|---|
+   | `GEMINI_API_KEY` | your key (secret) | |
+   | `TTS_FALLBACK_AR` | `gemini` | Gemini speaks Arabic only when Groq's Arabic voice refuses |
+   | *or* `TTS_PROVIDER_AR` | `gemini` | Gemini (Egyptian `ar-EG`) always speaks Arabic; English stays on Groq |
+
+   Redeploy and run `--speech-test ar` again: the reply lists each voice in order and which one
+   worked. The Gemini voice was written from Google's documentation and tested only against a
+   mocked API from here: this test is its first real check.
+
+Arabic speech counts as working only when you hear it from the robot's speaker.
+
 ## Part F — Changing settings later
 
 - **Environment variables only apply to new deployments.** After adding or changing one: project

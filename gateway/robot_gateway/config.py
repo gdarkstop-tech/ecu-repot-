@@ -59,7 +59,11 @@ class Settings:
     # Providers: each one is swappable without touching the robot firmware.
     stt_provider: str = "mock"      # mock | groq | openai | openai_compatible
     llm_provider: str = "mock"      # mock | groq | anthropic | openai
-    tts_provider: str = "mock"      # mock | groq | espeak | openai
+    tts_provider: str = "mock"      # mock | groq | espeak | openai | gemini
+    # Optional per-language voices (unset = TTS_PROVIDER speaks both languages, as before):
+    tts_provider_ar: str = ""       # e.g. gemini (Egyptian Arabic) while English stays on groq
+    tts_fallback_en: str = ""       # tried when the English voice refuses (quota, terms, key...)
+    tts_fallback_ar: str = ""
 
     # Groq (one GROQ_API_KEY for speech recognition, the language model and the voice).
     groq_llm_model: str = "openai/gpt-oss-120b"
@@ -71,6 +75,11 @@ class Settings:
     groq_tts_voice_en: str = "hannah"
     groq_tts_voice_ar: str = "lulwa"
     groq_tts_max_chunks: int = 2         # pieces of <= 200 characters spoken per answer
+    # Gemini text-to-speech (opt-in; GEMINI_API_KEY). Egyptian Arabic via language ar-EG.
+    gemini_tts_model: str = "gemini-3.8-flash-tts"
+    gemini_tts_voice_en: str = "Kore"
+    gemini_tts_voice_ar: str = "Kore"
+    gemini_tts_language_ar: str = "ar-EG"
 
     # Claude Haiku 5.5: the fast, low-cost Claude model, chosen for short conversational replies.
     anthropic_model: str = "claude-haiku-5-5"
@@ -129,6 +138,13 @@ class Settings:
             groq_tts_voice_en=os.environ.get("GROQ_TTS_VOICE_EN") or "hannah",
             groq_tts_voice_ar=os.environ.get("GROQ_TTS_VOICE_AR") or "lulwa",
             groq_tts_max_chunks=_int("GROQ_TTS_MAX_CHUNKS", 2),
+            tts_provider_ar=os.environ.get("TTS_PROVIDER_AR", "").strip().lower(),
+            tts_fallback_en=os.environ.get("TTS_FALLBACK_EN", "").strip().lower(),
+            tts_fallback_ar=os.environ.get("TTS_FALLBACK_AR", "").strip().lower(),
+            gemini_tts_model=os.environ.get("GEMINI_TTS_MODEL") or "gemini-3.8-flash-tts",
+            gemini_tts_voice_en=os.environ.get("GEMINI_TTS_VOICE_EN") or "Kore",
+            gemini_tts_voice_ar=os.environ.get("GEMINI_TTS_VOICE_AR") or "Kore",
+            gemini_tts_language_ar=os.environ.get("GEMINI_TTS_LANGUAGE_AR", "ar-EG"),
             anthropic_model=os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"),
             anthropic_effort=os.environ.get("ANTHROPIC_EFFORT", "low"),
             anthropic_fallbacks=_bool("ANTHROPIC_FALLBACKS", True),

@@ -158,6 +158,23 @@ static void reportI2cLines() {
       PIN_I2C_SDA, PIN_I2C_SCL, sda ? "true" : "false", scl ? "true" : "false");
 }
 
+// VL53L0X at 0x29: confirm it really is one by its model-ID register (0xC0 reads 0xEE). Only
+// registers are READ: the sensor is not configured or started here.
+static void checkDistanceSensor() {
+  bool seen = false;
+  for (uint8_t i = 0; i < R.i2cCount; i++) seen |= R.i2cFound[i] == 0x29;
+  int id = -1;
+  if (seen) {
+    Wire.beginTransmission(0x29);
+    Wire.write(0xC0);
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(0x29, 1) == 1) id = Wire.read();
+  }
+  char idText[8] = "null";
+  if (id >= 0) snprintf(idText, sizeof(idText), "\"0x%02X\"", id);
+  emitf("{\"evt\":\"diag\",\"stage\":\"tof\",\"found\":%s,\"model_id\":%s,\"vl53l0x\":%s}",
+        seen ? "true" : "false", idText, id == 0xEE ? "true" : "false");
+}
+
 static void scanI2c() {
   Wire.end();
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);  // slow + tolerant for the scan
@@ -183,6 +200,7 @@ static void scanI2c() {
   emitf("{\"evt\":\"diag\",\"stage\":\"i2c_scan\",\"hz\":100000,\"count\":%u,\"found\":[%s],"
         "\"oled_candidate\":%s}",
         R.i2cCount, list, R.oledFound ? (R.oledAddr == 0x3C ? "\"0x3C\"" : "\"0x3D\"") : "null");
+  checkDistanceSensor();
 }
 
 // Reads one status byte from the controller. Reported raw — SH1106 vs SSD1306 cannot be

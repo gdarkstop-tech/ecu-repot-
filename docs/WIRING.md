@@ -69,14 +69,34 @@ together with the firmware's echo guard (the mic is switched off while the robot
 - Some power banks switch off when the current draw is very low. If the robot powers down while
   idle, check the power bank's "low-current mode" (often a double-press of its button).
 
+## VL53L0X distance sensor (used since firmware 0.7.0)
+
+| VL53L0X pin | ESP32-S3 pin | Notes |
+|---|---|---|
+| VIN | 3V3 (or 5V if your breakout has a regulator and says so) | |
+| GND | GND | |
+| SDA | **GPIO8** | shared with the OLED |
+| SCL | **GPIO9** | shared with the OLED |
+| XSHUT | leave unconnected | the breakout's pull-up keeps the sensor on (GPIO14 is reserved, not driven) |
+| GPIO1 / INT | leave unconnected | the firmware polls the result register |
+
+Checks: the diag firmware reports `"stage":"tof","vl53l0x":true` (model id 0xEE); the robot
+firmware's `distance` console command shows `clear` / `obstacle` (below 15 cm, clear again above 18 cm).
+
 ## Planned (not used by the current firmware)
+
+Nothing here is driven by the firmware: motor outputs are **simulated** until an external motor
+supply is fitted and checked. **Never power the TT motors or the servo from the ESP32 board while
+it runs from the laptop's USB.** Pin choice for motors/servo is still open — see
+[BMO_EXPANSION_PLAN.md §2](BMO_EXPANSION_PLAN.md#2-gpio-audit-nothing-was-silently-changed)
+(the proposed GPIO10-13 would collide with the SPI bus for the TFT/SD card).
 
 | Module | Pins | Notes |
 |---|---|---|
-| MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | ESP32-S3 FSPI default pins |
-| VL53L0X distance | I2C on GPIO8/9 (addr 0x29), XSHUT 14 | Shares the OLED bus |
+| MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | ESP32-S3 FSPI default pins (shared later with the ILI9488 TFT) |
 | MG90S servo | PWM GPIO21 | Power the servo from 5 V, **not** 3V3; common GND |
-| DRV8833 motors | AIN1 39, AIN2 40, BIN1 41, BIN2 42 | Separate motor supply recommended |
+| DRV8833 motors | AIN1 39, AIN2 40, BIN1 41, BIN2 42 (recommended; pending your decision) | Separate motor battery, common GND, ≥ 470 µF at VM, physical motor switch; nSLEEP to a GPIO with a 10 kΩ pull-down recommended |
+| 3.5" ILI9488 TFT (later) | CS 10, MOSI 11, SCK 12, DC 47, RST→EN, BL→3V3 (proposal) | MISO 13 only for the SD card |
 | AI-Thinker ESP32-CAM | Wi-Fi to the gateway; optional UART TX 1 / RX 2 | It is a separate computer with its own firmware |
 
 ## Pins you must not use on an N16R8

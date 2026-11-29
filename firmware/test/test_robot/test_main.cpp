@@ -152,6 +152,103 @@ void test_status_never_contains_token() {
   TEST_ASSERT_FALSE(p.saw("device_token"));
 }
 
+// ---- motion over the USB console (wheel outputs are simulated)
+static uint32_t drive(Robot& r, const char* line, uint32_t t, uint32_t ms) {
+  for (uint32_t e = 0; e < ms; e += 20) {
+    t += 20;
+    send(r, line, t);
+    r.tick(t);
+  }
+  return t;
+}
+
+void test_console_drive_is_locked_until_authorized_and_respects_the_sensor() {
+  FakePlatform p;
+  Robot r(p, cfg());
+  r.begin(0);
+  r.tick(1000);  // start-up finished
+  send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":-1,\"id\":1}", 1010);
+  TEST_ASSERT_TRUE(p.saw("\"err\":\"locked\""));  // not authorized
+  send(r, "{\"cmd\":\"drive_auth\",\"on\":true}", 1020);
+  TEST_ASSERT_TRUE(p.saw("simulated_outputs"));
+  send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":-1}", 1030);
+  TEST_ASSERT_TRUE(p.saw("need_neutral"));
+  send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":0}", 1040);
+  uint32_t t = drive(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":-1}", 1040, 600);  // reverse
+  TEST_ASSERT_TRUE(r.wheels().left < 0 && r.wheels().right < 0);
+  // No distance sensor in this rig: forward is refused (unknown is not "clear").
+  t = drive(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":1}", t, 600);
+  TEST_ASSERT_TRUE(r.wheels().left <= 0 && r.wheels().right <= 0);
+  // With a sensor reading 80 cm, forward works; commands stopping -> stop within 250 ms.
+  r.range().setPresent(true);
+  for (uint32_t e = 0; e < 600; e += 20) {
+    t += 20;
+    r.range().onReading(800, t);
+    send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":1}", t);
+    r.tick(t);
+  }
+  TEST_ASSERT_TRUE(r.wheels().left > 0);
+  t += 300;
+  r.range().onReading(800, t);
+  r.tick(t);
+  TEST_ASSERT_TRUE(r.wheels().zero());
+  send(r, "{\"cmd\":\"estop\"}", t);
+  TEST_ASSERT_TRUE(p.saw("\"state\":\"estop\""));
+  send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":0}", t);
+  TEST_ASSERT_TRUE(p.saw("estopped"));
+  send(r, "{\"cmd\":\"drive\",\"x\":0,\"y\":5}", t);  // out of range
+  TEST_ASSERT_TRUE(p.saw("\"err\":\"bad_param\""));
+}
+
+void test_console_actions_and_distance_report_honestly() {
+  FakePlatform p;
+  Robot r(p, cfg());
+  r.begin(0);
+  r.tick(1000);
+  send(r, "{\"cmd\":\"action\",\"name\":\"move_robot\",\"direction\":\"forward\"}", 1010);
+  TEST_ASSERT_TRUE(p.saw("\"status\":\"unavailable\",\"code\":\"motors_disabled\""));
+  send(r, "{\"cmd\":\"action\",\"name\":\"capture_photo\"}", 1020);
+  TEST_ASSERT_TRUE(p.saw("no_camera"));
+  send(r, "{\"cmd\":\"action\",\"name\":\"read_distance\"}", 1030);
+  TEST_ASSERT_TRUE(p.saw("no_sensor"));
+  send(r, "{\"cmd\":\"action\",\"name\":\"gpio_write\",\"pin\":10}", 1040);
+  TEST_ASSERT_TRUE(p.saw("unknown_action"));
+  send(r, "{\"cmd\":\"action\",\"name\":\"stop_robot\"}", 1050);
+  TEST_ASSERT_TRUE(p.saw("\"status\":\"success\",\"code\":\"stopped\""));
+  send(r, "{\"cmd\":\"action\",\"name\":\"change_expression\",\"expression\":\"love\"}", 1060);
+  TEST_ASSERT_EQUAL((int)Expression::Love, (int)r.view(1070).expression);
+  r.range().setPresent(true);
+  for (uint32_t t = 1100; t < 1200; t += 33) r.range().onReading(420, t);
+  send(r, "{\"cmd\":\"distance\"}", 1200);
+  TEST_ASSERT_TRUE(p.saw("\"evt\":\"distance\",\"present\":true,\"state\":\"clear\",\"mm\":420"));
+  send(r, "{\"cmd\":\"action\",\"name\":\"read_distance\"}", 1210);
+  TEST_ASSERT_TRUE(p.saw("420mm"));
+  // A spoken "move forward" while authorized: pending, then the move runs and ends by itself.
+  send(r, "{\"cmd\":\"drive_auth\",\"on\":true}", 1220);
+  send(r, "{\"cmd\":\"action\",\"name\":\"move_robot\",\"direction\":\"backward\",\"ms\":400}", 1230);
+  TEST_ASSERT_TRUE(p.saw("\"status\":\"pending\""));
+  uint32_t t = 1230;
+  for (int i = 0; i < 10; i++) r.tick(t += 20);
+  TEST_ASSERT_TRUE(r.wheels().left < 0);
+  for (int i = 0; i < 60; i++) r.tick(t += 20);
+  TEST_ASSERT_TRUE(r.wheels().zero());
+}
+
+void test_obstacle_makes_a_surprised_face_when_resting() {
+  FakePlatform p;
+  Robot r(p, cfg());
+  r.begin(0);
+  r.tick(1000);
+  r.range().setPresent(true);
+  uint32_t t = 1000;
+  for (int i = 0; i < 3; i++) r.range().onReading(600, t += 33);
+  r.tick(t);
+  TEST_ASSERT_NOT_EQUAL((int)Expression::Surprised, (int)r.view(t).expression);
+  for (int i = 0; i < 3; i++) r.range().onReading(90, t += 33);  // a hand comes close
+  r.tick(t);
+  TEST_ASSERT_EQUAL((int)Expression::Surprised, (int)r.view(t).expression);
+}
+
 void test_selftest_runs_all_steps_and_finishes() {
   FakePlatform p;
   Robot r(p, cfg());
@@ -247,6 +344,9 @@ int main() {
   RUN_TEST(test_hardware_commands_delegated_and_errors_reported);
   RUN_TEST(test_status_never_contains_token);
   RUN_TEST(test_selftest_runs_all_steps_and_finishes);
+  RUN_TEST(test_console_drive_is_locked_until_authorized_and_respects_the_sensor);
+  RUN_TEST(test_console_actions_and_distance_report_honestly);
+  RUN_TEST(test_obstacle_makes_a_surprised_face_when_resting);
   RUN_TEST(test_read_command_shows_text_and_clears_after_speaking);
   RUN_TEST(test_overflow_reports_error);
   RUN_TEST(test_sleeping_face_after_inactivity_and_wake_on_command);

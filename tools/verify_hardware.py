@@ -293,6 +293,14 @@ def step_diag(report: Report, port: str, args) -> None:
                 f"SCL={lines.get('scl_external_pullup')} (False = module unpowered or not connected).")
         report.add("OLED", "I2C scan finds OLED at 0x3C/0x3D", PASS if has else FAIL,
                    f"found {found}", hint=hint)
+    tof = stages.get("tof", {})
+    if tof:
+        ok = tof.get("vl53l0x")
+        report.add("Distance", "VL53L0X on the shared I2C bus (0x29, model id 0xEE)",
+                   PASS if ok else (FAIL if tof.get("found") else NOT_TESTED),
+                   f"found={tof.get('found')} model_id={tof.get('model_id')}",
+                   hint="Check VL53L0X VIN (3V3 or 5V as the breakout allows), GND, SDA->GPIO8, SCL->GPIO9. "
+                        "It shares the bus with the OLED." if not ok else "")
     ol = stages.get("oled", {})
     if ol:
         report.add("OLED", "SH1106 init + frame sent (I2C ACK)", PASS if ol.get("ok") else FAIL,
@@ -399,6 +407,88 @@ def step_robot(report: Report, link: RobotLink, args) -> None:
         link.request("show", 2, kind="letter", value="ب", caption="ﺔﻄﺒ", rtl=True, ms=6000)
         human(report, "OLED", "Arabic renders", "Is a large Arabic letter (ب) shown with an Arabic word below it?", args)
         link.request("clear", 2)
+
+
+# ====================================================================== distance + motor safety
+def _drive_for(link: RobotLink, seconds: float, x: float, y: float) -> dict | None:
+    """Sends the stick position at 20 Hz (like a controller) and returns the last motors event."""
+    last = None
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        link.send("drive", x=x, y=y)
+        ev = link.wait_for(lambda d: d.get("evt") == "motors", 0.05)
+        last = ev or last
+    return last
+
+
+def step_motion(report: Report, link: RobotLink, args) -> None:
+    """Distance sensor + motor safety. The wheel outputs are SIMULATED in this firmware: no motor
+    or servo pin is driven, so this is safe with nothing connected (and must stay so on USB power)."""
+    print("\n== 6b. Distance sensor and motor safety (simulated wheel outputs)")
+    link.drain()
+    link.request("distance", 2)
+    d = link.wait_for(lambda e: e.get("evt") == "distance", 3) or {}
+    present = bool(d.get("present"))
+    if args.target_sim:
+        report.add("Distance", "VL53L0X readings", NOT_TESTED, "the simulator has no sensor")
+    else:
+        report.add("Distance", "VL53L0X found by the robot firmware", PASS if present else FAIL, str(d),
+                   hint="Not found at 0x29: check wiring (shares SDA GPIO8 / SCL GPIO9 with the OLED).")
+        if present:
+            report.add("Distance", "Fresh, filtered readings", PASS if d.get("state") in ("clear", "obstacle") else FAIL,
+                       f"state={d.get('state')} mm={d.get('mm')} readings={d.get('readings')} errors={d.get('errors')}")
+            if not args.no_confirm:
+                input("\n  >>> Hold your hand about 8 cm in front of the distance sensor, then press Enter...")
+                link.request("distance", 2)
+                h = link.wait_for(lambda e: e.get("evt") == "distance", 3) or {}
+                report.add("Distance", "Hand at ~8 cm reads as an obstacle (< 15 cm)",
+                           PASS if h.get("state") == "obstacle" else FAIL, str(h))
+                human(report, "Distance", "Face reacts to a hand coming close",
+                      "When your hand came close, did BMO's face look surprised for about a second?", args)
+                input("  >>> Take your hand away (nothing within 30 cm), then press Enter...")
+                time.sleep(0.3)
+                link.request("distance", 2)
+                c = link.wait_for(lambda e: e.get("evt") == "distance", 3) or {}
+                report.add("Distance", "Clear again when the hand is gone (> 18 cm)",
+                           PASS if c.get("state") == "clear" else FAIL, str(c))
+            else:
+                report.add("Distance", "Obstacle reaction to a hand", NOT_TESTED, "interactive check (--no-confirm)")
+
+    G = "Motor safety (simulated)"
+    a = link.request("drive", 2, x=0, y=-1)
+    report.add(G, "Driving refused until motor control is authorized",
+               PASS if a and not a.get("ok") and a.get("err") == "locked" else FAIL, str(a))
+    link.request("drive_auth", 2, on=True)
+    a = link.request("drive", 2, x=0, y=-1)
+    report.add(G, "Neutral stick required before driving",
+               PASS if a and not a.get("ok") and a.get("err") == "need_neutral" else FAIL, str(a))
+    link.request("drive", 2, x=0, y=0)
+    ev = _drive_for(link, 0.8, 0, -1)
+    report.add(G, "Reverse gives proportional simulated wheel outputs",
+               PASS if ev and ev.get("l", 0) < 0 and ev.get("r", 0) < 0 else FAIL, str(ev))
+    t0 = time.monotonic()  # stop sending: the robot must stop on its own
+    ev = link.wait_for(lambda e: e.get("evt") == "motors" and e.get("stop") == "timeout", 1.5)
+    waited = time.monotonic() - t0
+    report.add(G, "No fresh command for 250 ms -> motors stop", PASS if ev and ev.get("l") == 0 else FAIL,
+               f"stopped after ~{waited * 1000:.0f} ms (includes USB latency): {ev}")
+    link.request("drive", 2, x=0, y=0)
+    ev = _drive_for(link, 0.6, 0, 1)
+    fwd_ok = ev and ev.get("l", 0) > 0
+    if args.target_sim or not present:
+        report.add(G, "Forward refused without a valid distance reading", PASS if not fwd_ok else FAIL,
+                   f"(no sensor) {ev}")
+    else:
+        report.add(G, "Forward allowed with a clear path", PASS if fwd_ok else FAIL, str(ev),
+                   hint="Point the sensor at open space (nothing within 30 cm) and run again.")
+    link.request("estop", 2)
+    a = link.request("drive", 2, x=0, y=0)
+    report.add(G, "Emergency stop latches (driving refused)",
+               PASS if a and a.get("err") == "estopped" else FAIL, str(a))
+    link.request("estop", 2, on=False)
+    a = link.request("action", 2, name="capture_photo")
+    report.add(G, "Hardware actions answer honestly (no camera -> unavailable)",
+               PASS if a and not a.get("ok") and a.get("err") == "unavailable" else FAIL, str(a))
+    link.request("drive_auth", 2, on=False)
 
 
 # ====================================================================== audio
@@ -518,6 +608,7 @@ def main() -> int:
             link = RobotLink()
             link.open_sim(args.sim)
             step_robot(report, link, args)
+            step_motion(report, link, args)
             link.close()
         else:
             port = step_ports(report, args)
@@ -544,6 +635,7 @@ def main() -> int:
                 link = RobotLink()
                 link.open_serial(port)
                 step_robot(report, link, args)
+                step_motion(report, link, args)
                 step_audio(report, link, args)
                 step_network(report, link, args)
                 link.close()

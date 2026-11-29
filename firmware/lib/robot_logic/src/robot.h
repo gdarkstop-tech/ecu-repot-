@@ -11,7 +11,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "action_registry.h"
 #include "debug_protocol.h"
+#include "distance_monitor.h"
+#include "motor_safety.h"
 #include "state_machine.h"
 #include "view_model.h"
 
@@ -97,6 +100,14 @@ class Robot {
   void emitLog(const char* level, const char* msg);
   void publishStatus(uint32_t now) { emitStatus(now); }
 
+  // ---- motion, distance sensor, hardware actions (robot_motion.cpp)
+  // The wheel outputs are SIMULATED in this prototype: wheels() is what a motor driver WOULD get.
+  // Physical outputs need a later firmware stage, an external motor supply and authorization.
+  MotorSafety& motion() { return motion_; }
+  DistanceMonitor& range() { return range_; }
+  ActionRegistry& actions() { return actions_; }
+  const WheelCmd& wheels() const { return motion_.output(); }
+
   const ViewModel& view(uint32_t now);
   StateMachine& stateMachine() { return sm_; }
   const StateMachine& stateMachine() const { return sm_; }
@@ -109,6 +120,12 @@ class Robot {
   void emitHello();
   void emitStatus(uint32_t now);
   void startSelftest(uint32_t now);
+  void bindCoreActions();
+  void tickMotion(uint32_t now);
+  void handleMotionCommand(const DebugCommand& cmd, uint32_t now);
+  void emitMotion(uint32_t now, const char* why);
+  void emitDistance();
+  bool canReact() const;
   void tickSelftest(uint32_t now);
   Expression resolveExpression(uint32_t now) const;
 
@@ -153,6 +170,16 @@ class Robot {
   bool debugSeen_ = false;
   uint32_t lastNow_ = 0;
 
+  // motion / sensor / actions
+  MotorSafety motion_;
+  DistanceMonitor range_;
+  ActionRegistry actions_;
+  bool motionInit_ = false;
+  MoveDir moveDir_ = MoveDir::None;  // a timed move_robot action in progress
+  uint32_t moveUntil_ = 0;
+  WheelCmd reported_;
+  uint32_t lastMotionEvt_ = 0;
+  uint32_t lastObstacleFace_ = 0;
   // selftest
   uint8_t selftestStep_ = 0;  // 0 = idle, 1..N = running
   uint32_t selftestNextAt_ = 0;

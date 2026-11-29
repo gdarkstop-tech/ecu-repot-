@@ -1,6 +1,6 @@
 # Hardware verification report — current status
 
-**Date:** 2026-11-24 · **Firmware:** 0.6.0 · **Gateway:** 0.6.0
+**Date:** 2026-11-29 · **Firmware:** 0.7.0 · **Gateway:** 0.7.0
 
 > **The physical ESP32-S3 has not been flashed or tested yet.** This work was done in a cloud
 > development container that has no access to the laptop's USB ports (no Remote Control folder was
@@ -17,11 +17,11 @@ Legend: ✅ verified · 🟡 verified without the physical robot (build, unit te
 | Detected board | ⬜ | Run `verify_hardware.py` (uses esptool `flash_id` + diag firmware) |
 | COM port | ⬜ | Auto-detected by USB VID:PID (303A native, CP210x, CH34x) on the laptop |
 | Flash / PSRAM configuration | 🟡 | Build configured for 16 MB QIO flash + 8 MB OPI PSRAM (`qio_opi`); image header reads 16 MB. Runtime size + PSRAM read/write test run on the board via the diag firmware |
-| Build result | ✅ | `diag`: SUCCESS, 318 KB (4.9% of 6.25 MB app partition). `robot`: SUCCESS, 1.12 MB (17.0%), 94 KB static RAM (28.7%). No warnings in project code |
+| Build result | ✅ | `diag`: SUCCESS, 319 KB (4.9% of 6.25 MB app partition). `robot`: SUCCESS, 1.13 MB (17.3%), 94 KB static RAM (28.8%). No warnings in project code |
 | Flash result | ⬜ | Not possible from the cloud container |
 | OLED detection | ⬜ | Diag firmware scans I2C (GPIO8/9), checks pull-ups, inits SH1106, asks you to confirm the test pattern |
 | Working animations | 🟡 | BMO face (firmware 0.6.0): 31 faces + learning cards + Arabic text rendered on the host by the firmware's own painter — SH1106 frames through the real U8g2 library (`docs/media/faces.png`, GIFs) and colour previews (`faces_color.png`, `*_color.gif`). Worst face draws in 19 µs on the PC (estimated ~1 ms on the ESP32-S3, **not measured on the board**). Not yet seen on the physical OLED. The SH1106 is one-colour: the green look needs a mint film or a colour TFT (docs/FACE_DESIGN.md) |
-| Laptop communication | 🟡 | 15/15 protocol checks pass against the host simulator (same `robot_logic` code): ping, malformed/unknown/over-long input, mute rules, transitions, deadline recovery, selftest |
+| Laptop communication | 🟡 | 22/22 checks pass against the host simulator (same `robot_logic` code): protocol robustness, mute rules, transitions, recovery, 33-step selftest, and (0.7.0) the motor-safety sequence over the console: locked until authorized, neutral first, reverse outputs, 250 ms timeout stop (~200 ms observed), forward refused without a distance reading, e-stop latch, honest `unavailable` actions |
 | AI mode tested | 🟡 | Gateway in keyless mode (mock STT + deterministic tutor + eSpeak NG voice) ran under uvicorn and answered real HTTP requests from the robot-imitating client. Claude provider tested against a mock HTTP transport (request shape, refusal, errors) — no API key used. OpenAI-compatible providers not exercised |
 | Features not yet tested | ⬜ | Everything on physical hardware; the full list follows |
 | Missing physical connections | — | Per your note, only the OLED is assumed connected. Mic, speaker, button, camera, sensors and motors are not assumed |
@@ -39,6 +39,17 @@ Legend: ✅ verified · 🟡 verified without the physical robot (build, unit te
 | Gateway over real HTTP | Arabic `6 × 7` → `42` with shaped subtitle + 4.9 s of speech audio; demo audio turn honest; wrong token → 401; device token absent from server log |
 | Docker image | Dockerfile written; **build not verified** (this sandbox's build containers have no DNS) |
 
+## Added in 0.7.0 (controller / movement expansion, Phase 1 — docs/BMO_EXPANSION_PLAN.md)
+
+| Area | Result |
+|---|---|
+| Firmware unit tests | **138/138 pass**: 21 new for differential drive (mixing, proportional speed, RT/LT limits, smooth acceleration, rotate in place), the distance monitor (median filter, 15/18 cm hysteresis, stale/fault/unknown never clear, "nothing in range" confirmation), MotorSafety (init lock, authorization, neutral-before-drive, 250 ms timeout, disconnect, latched e-stop from any source, one driver, player 2 never drives, game lock, obstacle blocks forward only, invalid input), controller mapping (edges, trigger hysteresis, per-mode defaults, reconfiguration, e-stop first, player slots) and the action registry (strict parsing, explicit results); 3 robot-level tests through the USB protocol |
+| Motor outputs | **Simulated only.** No firmware in the repository drives a motor or servo pin |
+| VL53L0X | Driver compiled into `robot` (non-blocking, shared I2C); diag reads the model id. **Not run on hardware yet** |
+| GPIO | Audit in the plan §2: the proposed motor pins GPIO10-13 conflict with the SPI bus reserved for the TFT/SD card; nothing was changed, decision pending |
+| Arabic voice | Gateway path checked: correct model, voice, input size and tickets. New `/v1/diag/speech` voice check (tested with mocked Groq/Gemini APIs and over real HTTP against a local gateway with eSpeak: Arabic WAV produced), per-language voices with fallback, optional Gemini Egyptian-Arabic voice. **Arabic speech from the robot is NOT verified** |
+| Gateway tests | **225/225 pass** (10 new voice tests) |
+
 ## Hardware checklist (run on the laptop)
 
 Each line is produced by `tools/verify_hardware.py` unless marked *manual*.
@@ -49,12 +60,17 @@ Each line is produced by `tools/verify_hardware.py` unless marked *manual*.
 - [ ] Diag test pattern visible with no edge shift (operator)
 - [ ] Robot firmware: hello, ping RTT, muted at startup, protocol robustness, transitions, recovery
 - [ ] BMO faces animate smoothly on a light screen (self-test, 33 steps); Arabic glyph visible (operator)
+- [ ] Diag: VL53L0X at 0x29 with model id 0xEE next to the OLED
+- [ ] Robot: distance sensor found, fresh readings; hand at ~8 cm = obstacle, clear when removed; surprised face (operator)
+- [ ] Robot: simulated motor-safety sequence (same checks as the simulator) passes on the board
 
 **Phase 2 — audio (`--audio`, after wiring)**
 - [ ] INMP441 returns real samples; speech ≥ 6 dB above silence
 - [ ] Speaker tone heard (operator); mic→speaker loopback heard (operator)
 
 **Phase 3 — network + AI**
+- [ ] Voice check: `gateway_client.py --speech-test ar` → `speaks: true` (fix per docs/VERCEL_SETUP.md Part H otherwise); `--speech-test en` still `true`
+- [ ] Arabic answer heard from the robot's speaker (ask an Arabic question) — only this marks Arabic TTS as working
 - [ ] Vercel deployment: `/healthz` shows `"ok":true`, `"version":"0.6.0"`, `"llm":"groq"`, `"llm_model":"openai/gpt-oss-120b"`, `"devices":1`, `"context_key":"CONTEXT_SECRET"` (*manual*, docs/VERCEL_SETUP.md Part G)
 - [ ] Laptop client against Vercel: "Why do cats purr?" → `"source":"llm"` (Groq), Arabic question answered in Arabic, two-turn math remembered (*manual*, Part D)
 - [ ] Voice: `gateway_client.py` without `--no-speaker` saves `reply.wav` at 24 kHz that sounds right; robot with `speaker on` speaks the answer at `volume 70`; after the daily voice quota the robot shows the answer as text (*manual*)

@@ -30,6 +30,9 @@ enum class ContextUpdate : uint8_t {
 };
 
 // ctxOut/ctxUpdate are optional. Nothing is written to ctxOut unless the whole reply is valid.
+// Moods a gateway reply (or a change_expression action) may ask for; never a system face.
+bool isReplyMood(Expression e);
+
 bool parseGatewayReply(const char* body, size_t len, GatewayReply& out, char* audioPath, size_t pathCap,
                        uint32_t& audioRate, char* ctxOut = nullptr, size_t ctxCap = 0,
                        ContextUpdate* ctxUpdate = nullptr);

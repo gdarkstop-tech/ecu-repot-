@@ -20,6 +20,7 @@
 #include "face_renderer.h"
 #include "hw_audio.h"
 #include "hw_debug_link.h"
+#include "hw_distance.h"
 #include "hw_display.h"
 #include "hw_net.h"
 #include "hw_settings.h"
@@ -29,7 +30,7 @@
 #include "vad.h"
 
 #ifndef ROBOT_FW_VERSION
-#define ROBOT_FW_VERSION "0.6.0"
+#define ROBOT_FW_VERSION "0.7.0"
 #endif
 
 using namespace robot;
@@ -43,6 +44,7 @@ DebugLink g_link;
 Settings g_settings;
 SettingsStore g_store;
 OledDisplay g_oled;
+RangeSensor g_tof;  // VL53L0X, optional: absent -> the robot never treats the path as clear
 Button g_button;
 MicInput g_mic;
 SpeakerOutput g_spk;
@@ -349,6 +351,21 @@ void setup() {
 
   g_button.begin(PIN_MUTE_BUTTON);
 
+  // Distance sensor on the OLED's I2C bus. Motors stay simulated in this firmware: nothing here
+  // (or anywhere in this build) drives the motor or servo pins.
+  bool tofOk = g_tof.begin();
+  g_robot.range().setPresent(tofOk);
+  g_link.logf(tofOk ? "info" : "warn", "distance sensor: %s", tofOk ? "VL53L0X ok" : "not found at 0x29");
+  g_robot.actions().bind(ActionId::SetVolume, [](const ActionRequest& r, void*) {
+    if (!g_settings.speaker) return ActionResult::make(ActionStatus::Unavailable, "no_speaker");
+    char v[8];
+    snprintf(v, sizeof(v), "%d", r.volume);
+    char err[48];
+    if (!g_store.set(g_settings, "volume", v, err, sizeof(err))) return ActionResult::make(ActionStatus::Failure, err);
+    g_spk.setVolume(g_settings.volume);
+    return ActionResult::make(ActionStatus::Success, v);
+  }, nullptr);
+
   // Audio: the drivers install even when the modules are absent (I2S cannot detect them);
   // presence is judged later from real signal (mic) or by a person listening (speaker).
   g_uttStorage = (int16_t*)heap_caps_malloc(kUtteranceSamples * sizeof(int16_t), MALLOC_CAP_SPIRAM);
@@ -398,8 +415,15 @@ void loop() {
   g_mic.setEnabled(wantMic);
   while (g_mic.readFrame(frame, 0)) handleMicFrame(frame, now);
 
+  uint16_t mm = 0;
+  switch (g_tof.poll(now, mm)) {
+    case RangeSensor::Poll::Reading: g_robot.range().onReading(mm, now); break;
+    case RangeSensor::Poll::Error: g_robot.range().onError(now); break;
+    default: break;
+  }
+
   g_conv.tick(now);
-  g_robot.tick(now);
+  g_robot.tick(now);  // includes the motor safety update (simulated outputs)
   manageOffline(now);
   tickJobs(now);
   g_wifi.loop(now);

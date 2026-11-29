@@ -11,7 +11,8 @@ namespace robot {
 namespace {
 const char* const kCmdNames[] = {"ping",   "hello",    "status",     "state", "face",     "text",      "show",
                                  "say",    "mute",     "clear",      "selftest", "config", "config_get", "reboot",
-                                 "i2c_scan", "mic_test", "tone",     "wifi_scan", "turn_text", "loopback", "read"};
+                                 "i2c_scan", "mic_test", "tone",     "wifi_scan", "turn_text", "loopback", "read",
+                                 "drive",    "drive_auth", "estop",  "distance",  "action"};
 static_assert(sizeof(kCmdNames) / sizeof(kCmdNames[0]) == (size_t)CmdType::kCount, "cmd names");
 
 bool lookupCmd(const char* s, CmdType& out) {
@@ -62,6 +63,17 @@ ParseError readString(JsonObjectConst o, const char* key, char* dst, size_t cap,
   }
   if (utf8CopyTruncate(dst, cap, s)) truncated = true;
   return ParseError::None;
+}
+
+// A required/optional number in [lo, hi].
+bool readFloat(JsonObjectConst o, const char* key, float& out, float lo, float hi, bool required) {
+  JsonVariantConst v = o[key];
+  if (v.isNull()) return !required;
+  if (!v.is<float>()) return false;
+  float f = v.as<float>();
+  if (!(f >= lo && f <= hi)) return false;  // also rejects NaN
+  out = f;
+  return true;
 }
 
 bool readBool(JsonObjectConst o, const char* key, bool& out, bool required) {
@@ -194,6 +206,40 @@ ParseError parseCommand(const char* line, size_t len, DebugCommand& out, const c
           if (detail) *detail = "value";
           return ParseError::BadParam;
         }
+      }
+      break;
+    }
+    case CmdType::Drive: {
+      const char* bad = !readFloat(o, "x", out.x, -1, 1, true)   ? "x"
+                        : !readFloat(o, "y", out.y, -1, 1, true)  ? "y"
+                        : !readFloat(o, "lt", out.lt, 0, 1, false) ? "lt"
+                        : !readFloat(o, "rt", out.rt, 0, 1, false) ? "rt"
+                                                                   : nullptr;
+      if (bad) {
+        if (detail) *detail = bad;
+        return ParseError::BadParam;
+      }
+      pe = readString(o, "src", out.key, sizeof(out.key), false, false, out.truncated, detail);
+      break;
+    }
+    case CmdType::DriveAuth:
+      if (!readBool(o, "on", out.on, true)) {
+        if (detail) *detail = "on";
+        return ParseError::BadParam;
+      }
+      break;
+    case CmdType::EStop:
+      out.on = true;
+      if (!readBool(o, "on", out.on, false)) {
+        if (detail) *detail = "on";
+        return ParseError::BadParam;
+      }
+      break;
+    case CmdType::Action: {
+      static char why[32];
+      if (!parseActionRequest(o, out.action, why, sizeof(why))) {
+        if (detail) *detail = why;
+        return ParseError::BadParam;
       }
       break;
     }

@@ -52,9 +52,42 @@ def build_llm(s: Settings) -> LanguageModel:
 
 
 def build_tts(s: Settings) -> TextToSpeech:
-    if s.tts_provider == "mock":
+    """One voice for both languages (TTS_PROVIDER), or per-language chains with fallback when
+    TTS_PROVIDER_AR / TTS_FALLBACK_EN / TTS_FALLBACK_AR are set."""
+    if not (s.tts_provider_ar or s.tts_fallback_en or s.tts_fallback_ar):
+        return _build_one_tts(s.tts_provider, s)  # unchanged single-voice behaviour
+    from .multilingual import MultilingualTTS
+    made: dict[str, TextToSpeech] = {}
+
+    def get(name: str) -> TextToSpeech:
+        if name not in made:
+            made[name] = _build_one_tts(name, s)
+        return made[name]
+
+    en = [get(s.tts_provider)] + ([get(s.tts_fallback_en)] if s.tts_fallback_en else [])
+    ar = [get(s.tts_provider_ar or s.tts_provider)] + ([get(s.tts_fallback_ar)] if s.tts_fallback_ar else [])
+    return MultilingualTTS({"en": _dedupe(en), "ar": _dedupe(ar)})
+
+
+def _dedupe(chain: list[TextToSpeech]) -> list[TextToSpeech]:
+    out: list[TextToSpeech] = []
+    for t in chain:
+        if all(t is not o for o in out):
+            out.append(t)
+    return out
+
+
+def _build_one_tts(name: str, s: Settings) -> TextToSpeech:
+    if name == "mock":
         return MockTTS()
-    if s.tts_provider == "groq":
+    if name == "gemini":
+        import os
+
+        from .gemini_tts import GeminiTTS
+        return GeminiTTS(os.environ.get("GEMINI_API_KEY", ""), model=s.gemini_tts_model,
+                         voices={"en": s.gemini_tts_voice_en, "ar": s.gemini_tts_voice_ar},
+                         languages={"ar": s.gemini_tts_language_ar}, max_chunks=s.groq_tts_max_chunks)
+    if name == "groq":
         import os
 
         from .groq_tts import GroqOrpheusTTS
@@ -64,10 +97,10 @@ def build_tts(s: Settings) -> TextToSpeech:
             voices={"en": s.groq_tts_voice_en, "ar": s.groq_tts_voice_ar},
             max_chunks=s.groq_tts_max_chunks,
         )
-    if s.tts_provider == "espeak":
+    if name == "espeak":
         from .espeak import EspeakTTS
         return EspeakTTS()
-    if s.tts_provider == "openai":
+    if name == "openai":
         from .openai_compat import OpenAITTS
         return OpenAITTS(s.openai_base_url, s.openai_tts_model, s.openai_tts_voice)
-    raise ProviderError(f"unknown TTS_PROVIDER {s.tts_provider!r}", retryable=False)
+    raise ProviderError(f"unknown text-to-speech provider {name!r}", retryable=False)
