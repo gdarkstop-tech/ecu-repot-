@@ -44,6 +44,31 @@ def clean_for_speech(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# Arabic interjections made of a repeated syllable ("ها ها ها", "هه هه", "ههههه", "هي هي هي").
+_AR_LAUGH_RUN = re.compile(r"(?:(?<=\s)|^)(?:(ها|هه|هي|هع|هو)[\s،,!.…]*){2,}(?=\s|$|[،,!.…؟?])")
+_AR_LAUGH_WORD = re.compile(r"(?:(?<=\s)|^)ه{3,}[اهع]*(?=\s|$|[،,!.…؟?])")
+_AR_STRETCH = re.compile(r"([\u0621-\u064A])\1{2,}")  # "واااه" -> "واه"
+_AR_TATWEEL = "\u0640"
+
+
+def speakable(text: str, lang: str) -> str:
+    """Text the voice model can say. Groq's Arabic Orpheus voice loops and babbles on repeated
+    syllables (measured 2026-11-29: "ها ها ها! هذا وجهي الضاحك!" gave 11.6 s of noise that speech
+    recognition could not read), so for Arabic: laugh runs are dropped (the face shows the laugh),
+    stretched letters are shortened. English is left alone (its voice laughs naturally)."""
+    t = clean_for_speech(text)
+    if lang != "ar":
+        return t
+    t = t.replace(_AR_TATWEEL, "")
+    t = _AR_LAUGH_RUN.sub(" ", t)
+    t = _AR_LAUGH_WORD.sub(" ", t)
+    t = _AR_STRETCH.sub(r"\1", t)
+    t = t.replace("آآ", "آ")
+    t = re.sub(r"\s+([،,!.…؟?])", r"\1", t)
+    t = re.sub(r"^[\s،,!.…؟?]+", "", t)  # nothing left before the first word
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def split_for_speech(text: str, limit: int = MAX_INPUT_CHARS) -> list[str]:
     """Pieces of <= limit characters, cut at a sentence end, else a comma, else a space."""
     pieces: list[str] = []
@@ -86,8 +111,8 @@ class GroqOrpheusTTS:
     def model(self) -> str:  # reported by /healthz
         return f"{self.models['en']} / {self.models['ar']}"
 
-    def pieces(self, text: str) -> list[str]:
-        return split_for_speech(clean_for_speech(text))[: self.max_chunks]
+    def pieces(self, text: str, lang: str = "en") -> list[str]:
+        return split_for_speech(speakable(text, lang))[: self.max_chunks]
 
     def _one(self, client: httpx.Client, piece: str, lang: str) -> bytes:
         model, voice = self.models[lang], self.voices[lang]
@@ -107,7 +132,7 @@ class GroqOrpheusTTS:
         """Yields one Speech per piece, so playback can start after the first one. An error on the
         first piece propagates; a later one ends the answer early (what was spoken stays spoken)."""
         lang = "ar" if language == "ar" else "en"
-        pieces = self.pieces(text)
+        pieces = self.pieces(text, lang)
         with httpx.Client(base_url=self.base_url, headers={"Authorization": f"Bearer {self.key}"},
                           timeout=self.timeout, transport=self.transport) as client:
             for i, piece in enumerate(pieces):

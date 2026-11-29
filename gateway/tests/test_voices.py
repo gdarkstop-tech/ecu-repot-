@@ -202,3 +202,34 @@ def test_voice_check_needs_a_device_token_and_a_valid_language():
     assert c.post("/v1/diag/speech", json={"lang": "ar"}).status_code == 401
     assert c.post("/v1/diag/speech", headers=AUTH, json={"lang": "fr"}).status_code == 400
     assert c.post("/v1/diag/speech", headers=AUTH, content=b"not json").status_code == 400
+
+
+# ------------------------------------------------------------------ Arabic text the voice can say
+def test_arabic_laugh_runs_and_stretched_letters_are_made_speakable():
+    from robot_gateway.providers.groq_tts import speakable
+    cases = {
+        "ها ها ها! هذا وجهي الضاحك!": "هذا وجهي الضاحك!",
+        "هه هه هه... هذا وجهي الشقي!": "هذا وجهي الشقي!",
+        "هي هي هي! توقف، هذا يدغدغني!": "توقف، هذا يدغدغني!",
+        "هههههه جميل": "جميل",
+        "واااه! هذا وجهي الباكي!": "واه! هذا وجهي الباكي!",
+        "آآه... هذا وجهي النعسان.": "آه... هذا وجهي النعسان.",
+    }
+    for src, want in cases.items():
+        assert speakable(src, "ar") == want, src
+    for keep in ("أنا بخير، شكراً لك. كيف كان يومك اليوم؟", "ممل جدا", "هيا نلعب", "هو ولد شاطر", "هاه؟ محتار"):
+        assert speakable(keep, "ar") == keep  # ordinary words are never touched
+    assert speakable("Ha ha ha! This is my laughing face!", "en") == "Ha ha ha! This is my laughing face!"
+
+
+def test_groq_arabic_request_never_contains_a_laugh_run():
+    seen = []
+
+    def fake(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content)["input"])
+        return httpx.Response(200, content=wav_of(tone_pcm(0.2), 24000), headers={"content-type": "audio/wav"})
+
+    tts = GroqOrpheusTTS(FAKE_KEY, transport=httpx.MockTransport(fake))
+    tts.synthesize("ها ها ها! هذا وجهي الضاحك!", "ar")
+    tts.synthesize("Ha ha ha! This is my laughing face!", "en")
+    assert seen == ["هذا وجهي الضاحك!", "Ha ha ha! This is my laughing face!"]

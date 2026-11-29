@@ -29,7 +29,7 @@ import httpx
 
 from ..audio import decode_wav, limit_peak, resample, silence
 from .base import ProviderError, Speech
-from .groq_tts import clean_for_speech, split_for_speech
+from .groq_tts import speakable, split_for_speech
 from .openai_compat import _check, _send
 
 log = logging.getLogger("gateway.provider")
@@ -84,8 +84,8 @@ class GeminiTTS:
         self.max_chunks = max(1, min(int(max_chunks), 5))
         self.base_url, self.transport, self.timeout = base_url.rstrip("/"), transport, timeout
 
-    def pieces(self, text: str) -> list[str]:
-        return split_for_speech(clean_for_speech(text), MAX_PIECE_CHARS)[: self.max_chunks]
+    def pieces(self, text: str, lang: str = "en") -> list[str]:
+        return split_for_speech(speakable(text, lang), MAX_PIECE_CHARS)[: self.max_chunks]
 
     def _body(self, piece: str, lang: str) -> dict:
         voice: dict = {"voice": self.voices[lang]}
@@ -123,7 +123,7 @@ class GeminiTTS:
 
     def synthesize_chunks(self, text: str, language: str) -> Iterator[Speech]:
         lang = "ar" if language == "ar" else "en"
-        pieces = self.pieces(text)
+        pieces = self.pieces(text, lang)
         with httpx.Client(base_url=self.base_url, headers={"x-goog-api-key": self.key},
                           timeout=self.timeout, transport=self.transport) as client:
             for i, piece in enumerate(pieces):
