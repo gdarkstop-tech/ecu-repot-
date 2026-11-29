@@ -38,26 +38,42 @@
 // ---------------------------------------------------------------- distance sensor (used since 0.7.0)
 // VL53L0X at 0x29 on the I2C bus above. XSHUT (GPIO14) is NOT driven: the breakout keeps it on.
 
+// ---------------------------------------------------------------- motors and servo (assigned 2026-11-29)
+// Approved by the owner. NOT powered in the current USB-powered setup, and NEVER driven HIGH by any
+// firmware in this repository yet (motor outputs are simulated). Every firmware calls
+// boardSafeOutputs() (board_safety.h) first thing in setup(): all five pins are driven LOW
+// (DRV8833 inputs LOW = coast, servo signal LOW = no pulses).
+//
+// Verified constraints (ESP32-S3 datasheet, N16R8):
+//   * GPIO39-42 are the pad-JTAG pins (MTCK/MTDO/MTDI/MTMS). JTAG debugging on this board uses
+//     the built-in USB-JTAG (GPIO19/20), so they are ordinary GPIOs; an external JTAG probe can
+//     no longer be used. They are not strapping pins and not used by flash/PSRAM.
+//   * !! GPIO39 (MTCK) has an internal weak PULL-UP from chip reset until the firmware sets it
+//     (also while flashing), unless eFuse DIS_PAD_JTAG is burnt. On a DRV8833 input that reads
+//     HIGH -> motor A could run during boot/flashing. REQUIRED when motors are wired: a 4.7 kOhm
+//     pull-down from GPIO39 to GND (10 kOhm on GPIO40-42 and GPIO21 recommended), and the motor
+//     power switch OFF while flashing. GPIO40-42 and GPIO21 float at reset (input only).
+//   * None of them is an FSPI pin: GPIO10-13 stay free for the SPI bus (MicroSD now, the 3.5"
+//     ILI9488 TFT later), which keeps the fast IO-MUX SPI path for the display.
+#define PIN_MOTOR_IN1 39  // DRV8833 AIN1 - left motor  (needs the 4.7 kOhm pull-down, see above)
+#define PIN_MOTOR_IN2 40  // DRV8833 AIN2 - left motor
+#define PIN_MOTOR_IN3 41  // DRV8833 BIN1 - right motor
+#define PIN_MOTOR_IN4 42  // DRV8833 BIN2 - right motor
+#define PIN_SERVO 21      // MG90S signal (LEDC 50 Hz later). Servo power from a separate 5 V supply.
+// Older names (Phase 1 documents)
+#define PIN_MOTOR_AIN1 PIN_MOTOR_IN1
+#define PIN_MOTOR_AIN2 PIN_MOTOR_IN2
+#define PIN_MOTOR_BIN1 PIN_MOTOR_IN3
+#define PIN_MOTOR_BIN2 PIN_MOTOR_IN4
+
 // ---------------------------------------------------------------- planned, not used yet
-// Nothing below is driven by any firmware in this repository (motor outputs are SIMULATED).
-// 2026-11 controller plan proposed motors on GPIO10-13 and the servo on GPIO47. NOT adopted:
-// GPIO10-13 are the FSPI pins reserved for the SPI bus (MicroSD now, the 3.5" ILI9488 TFT later).
-// Recommendation (awaiting the owner's decision): motors 39-42, servo 21, GPIO47 = TFT DC.
-// See docs/BMO_EXPANSION_PLAN.md section 2.
-// MicroSD (SPI, ESP32-S3 FSPI default pins)
+// MicroSD (SPI, ESP32-S3 FSPI default pins); the 3.5" ILI9488 TFT will share this bus later.
 #define PIN_SD_CS 10
 #define PIN_SD_MOSI 11
 #define PIN_SD_SCK 12
 #define PIN_SD_MISO 13
-// VL53L0X distance sensor (I2C shared with OLED) — shutdown line
+// VL53L0X shutdown line (not driven: the breakout keeps the sensor on)
 #define PIN_TOF_XSHUT 14
-// MG90S servo (LEDC PWM 50 Hz). Power the servo from 5 V, NOT the 3.3 V rail.
-#define PIN_SERVO 21
-// DRV8833 dual H-bridge for two TT gear motors
-#define PIN_MOTOR_AIN1 39
-#define PIN_MOTOR_AIN2 40
-#define PIN_MOTOR_BIN1 41
-#define PIN_MOTOR_BIN2 42
 // AI-Thinker ESP32-CAM: separate MCU, NOT implemented yet (docs/CAMERA_PLAN.md).
 // Planned: UART1 link, S3 GPIO1 (TX) -> CAM GPIO13, CAM GPIO14 -> S3 GPIO2 (RX); CAM has no Wi-Fi.
 #define PIN_CAM_UART_TX 1

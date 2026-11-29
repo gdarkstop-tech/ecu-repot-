@@ -94,8 +94,8 @@ it runs from the laptop's USB.** Pin choice for motors/servo is still open — s
 | Module | Pins | Notes |
 |---|---|---|
 | MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | ESP32-S3 FSPI default pins (shared later with the ILI9488 TFT) |
-| MG90S servo | PWM GPIO21 | Power the servo from 5 V, **not** 3V3; common GND |
-| DRV8833 motors | AIN1 39, AIN2 40, BIN1 41, BIN2 42 (recommended; pending your decision) | Separate motor battery, common GND, ≥ 470 µF at VM, physical motor switch; nSLEEP to a GPIO with a 10 kΩ pull-down recommended |
+| MG90S servo | **GPIO21** (assigned) | Power from a separate 5 V supply, **not** the board; common GND; 10 kΩ pull-down recommended (GPIO21 floats at reset) |
+| DRV8833 motors | **IN1 39, IN2 40 (left), IN3 41, IN4 42 (right)** — assigned 2026-11-29 | **Required: 4.7 kΩ pull-down GPIO39→GND** (GPIO39 is the JTAG MTCK pin and has an internal pull-up from reset until the firmware runs — and while flashing — which would read HIGH on the DRV8833). 10 kΩ pull-downs on 40-42 recommended. Separate motor battery, common GND, ≥ 470 µF at VM, physical motor switch OFF while flashing |
 | 3.5" ILI9488 TFT (later) | CS 10, MOSI 11, SCK 12, DC 47, RST→EN, BL→3V3 (proposal) | MISO 13 only for the SD card |
 | AI-Thinker ESP32-CAM | Wi-Fi to the gateway; optional UART TX 1 / RX 2 | It is a separate computer with its own firmware |
 

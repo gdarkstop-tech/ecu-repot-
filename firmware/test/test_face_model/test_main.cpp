@@ -313,6 +313,92 @@ void test_tones_map_to_bmo_colours_and_to_sh1106_pixels() {
   TEST_ASSERT_TRUE(px[1] < bright / 2);
 }
 
+// ---- The APPROVED face design (owner approval 2026-11-29: the colour sheet docs/media/faces_color.png
+// is "our face, with the design, everything"). Pixels of each colour per face, drawn at 3x in BMO's
+// palette, plus the SH1106 lit-pixel count. A change that alters an approved face fails here; if
+// the change is intended and approved, regenerate the table: make -C firmware/sim golden
+// Tolerance absorbs edge-pixel differences between compilers / maths libraries.
+struct ApprovedFace {
+  const char* name;
+  uint32_t tones[(int)Tone::kCount - 1];  // Ink, Lip, Mouth, Teeth, Tongue, Blush, Heart, Star, Tear, Glint, Hollow
+  uint32_t monoLit;
+};
+static const ApprovedFace kApproved[] = {
+    {"idle", {828, 668, 2130, 942, 588, 0, 0, 0, 0, 0, 0}, 466},
+    {"happy", {828, 822, 3310, 1230, 842, 0, 0, 0, 0, 0, 0}, 624},
+    {"listening", {2412, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 314},
+    {"thinking", {1320, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 184},
+    {"speaking", {1244, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 166},
+    {"blink", {828, 668, 2130, 942, 588, 0, 0, 0, 0, 0, 0}, 466},
+    {"sleeping", {1131, 508, 0, 0, 0, 0, 0, 0, 0, 0, 140}, 183},
+    {"surprised", {1738, 426, 1092, 204, 136, 0, 0, 0, 0, 0, 0}, 413},
+    {"sad", {1742, 0, 0, 0, 0, 0, 0, 0, 210, 0, 0}, 234},
+    {"muted", {2319, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 286},
+    {"error", {2208, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 258},
+    {"excited", {984, 822, 3310, 1230, 842, 752, 0, 0, 0, 0, 0}, 668},
+    {"curious", {1118, 508, 0, 0, 0, 0, 0, 0, 0, 0, 140}, 218},
+    {"confused", {2186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 268},
+    {"worried", {2634, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 328},
+    {"playful", {770, 948, 2008, 728, 194, 752, 0, 0, 0, 0, 0}, 480},
+    {"proud", {2288, 0, 0, 0, 0, 752, 0, 0, 0, 0, 0}, 312},
+    {"offline", {1667, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 212},
+    {"sleepy", {872, 508, 0, 0, 0, 0, 0, 0, 0, 0, 140}, 156},
+    {"love", {0, 822, 3310, 1230, 842, 752, 3151, 0, 0, 0, 0}, 901},
+    {"starstruck", {272, 426, 1092, 204, 136, 0, 0, 1166, 0, 0, 0}, 355},
+    {"dizzy", {2637, 0, 0, 0, 0, 0, 0, 280, 0, 0, 0}, 337},
+    {"laughing", {848, 822, 3310, 1230, 842, 752, 0, 0, 456, 0, 0}, 664},
+    {"crying", {1100, 470, 1270, 348, 90, 0, 0, 0, 856, 0, 0}, 372},
+    {"annoyed", {1808, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 186},
+    {"shy", {1406, 0, 0, 0, 0, 752, 0, 0, 0, 0, 0}, 210},
+    {"scared", {1214, 802, 0, 508, 0, 0, 0, 0, 0, 0, 0}, 214},
+    {"mischievous", {1558, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 170},
+    {"bored", {1243, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 136},
+    {"cool", {4400, 0, 0, 0, 0, 0, 0, 0, 0, 132, 0}, 524},
+    {"boot", {828, 668, 2130, 942, 588, 0, 0, 0, 0, 0, 0}, 466},
+};
+
+struct ToneCounter : Surface {
+  int w, h;
+  uint32_t n[(int)Tone::kCount] = {};
+  uint32_t lit = 0;
+  ToneCounter(int ww, int hh) : w(ww), h(hh) {}
+  int width() const override { return w; }
+  int height() const override { return h; }
+  void plot(int x, int y, Tone t) override {
+    n[(int)t]++;
+    if (monoValue(t, x, y)) lit++;
+  }
+};
+
+static bool near(uint32_t got, uint32_t want, uint32_t minTol) {
+  uint32_t tol = want * 3 / 100 > minTol ? want * 3 / 100 : minTol;
+  return got + tol >= want && got <= want + tol;
+}
+
+void test_approved_bmo_faces_are_locked() {
+  TEST_ASSERT_EQUAL((int)Expression::kCount, (int)(sizeof(kApproved) / sizeof(kApproved[0])));
+  for (const ApprovedFace& f : kApproved) {
+    Expression e;
+    if (!parseExpression(f.name, e)) {  // internal faces (boot) are not parseable by name
+      e = Expression::Boot;
+      TEST_ASSERT_EQUAL_STRING_MESSAGE("boot", f.name, f.name);
+    }
+    FacePose p = designFor(e);
+    p.phase = 1000;
+    ToneCounter colour(384, 192), mono(128, 64);
+    FacePainter(colour, 3).draw(p);
+    FacePainter(mono).draw(p);
+    for (int t = 1; t < (int)Tone::kCount; t++) {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "%s: %u px of tone %d (approved %u)", f.name, colour.n[t], t, f.tones[t - 1]);
+      TEST_ASSERT_TRUE_MESSAGE(near(colour.n[t], f.tones[t - 1], 12), msg);
+    }
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s: %u lit SH1106 px (approved %u)", f.name, mono.lit, f.monoLit);
+    TEST_ASSERT_TRUE_MESSAGE(near(mono.lit, f.monoLit, 4), msg);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_every_expression_has_its_own_design);
@@ -328,5 +414,6 @@ int main() {
   RUN_TEST(test_bmo_idle_face_has_dot_eyes_and_an_open_mouth_with_teeth_and_tongue);
   RUN_TEST(test_every_expression_paints_inside_the_screen_at_any_scale);
   RUN_TEST(test_tones_map_to_bmo_colours_and_to_sh1106_pixels);
+  RUN_TEST(test_approved_bmo_faces_are_locked);
   return UNITY_END();
 }

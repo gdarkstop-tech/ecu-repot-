@@ -67,7 +67,12 @@ the plan reserves for the SPI bus: today the MicroSD card, and later the 3.5" IL
 GPIO47 sits in the flash-voltage domain. That is 3.3 V on N16R8 (3.3 V flash), but it would be
 1.8 V on the "V" module variants, so measure it once before relying on it.
 
-**This needs your decision**, but no phase blocks on it: 0.7.0 drives none of these pins.
+**Decided 2026-11-29:** motors IN1-IN4 = GPIO39/40/41/42, servo = GPIO21 (your approval).
+Verified against the ESP32-S3 datasheet: not flash/PSRAM/USB/strapping pins; GPIO10-13 stay free for
+the SPI display. **JTAG finding:** GPIO39 (MTCK) has an internal weak pull-up from reset until the
+firmware sets it (also during flashing) — a 4.7 kΩ pull-down to GND on GPIO39 is required when the
+DRV8833 is wired. Every firmware now drives all five pins LOW first thing in `setup()`
+(`board_safety.h`), and a compile-time check rejects shared, reserved or SPI pins.
 
 **Future ILI9488 TFT (proposal, pending your decision):**
 - CS 10, MOSI 11, SCK 12, DC 47
@@ -250,6 +255,20 @@ happening at Groq.
 
 **Arabic speech is not marked as working** until you hear it from the robot's speaker.
 
+**Result 2026-11-29 (after you accepted the Groq terms), from this session against your deployed
+gateway (your device token injected by the session's network proxy; never seen or stored here):**
+
+| Test | Result |
+|---|---|
+| `--speech-test ar` | `speaks: true` — Groq Orpheus Arabic, voice lulwa, 2.9 s of valid 24 kHz audio in ~1 s |
+| Egyptian Arabic turns ("إزيك يا بيمو؟ عامل إيه النهارده؟", "احكيلي حاجة حلوة عن القطط", "انت روش أوي") | valid speech audio for every reply; Whisper read the first reply back word for word |
+| English regression ("Why do cats purr?", "make a laughing face") | valid audio, unchanged |
+| Arabic laughing line "ها ها ها! هذا وجهي الضاحك!" | **defect:** 11.6 s of babble (Whisper could not read it) — the Arabic voice loops on repeated syllables |
+
+Fix prepared (gateway): Arabic text is made speakable before it reaches the voice (laugh runs
+dropped, stretched letters shortened; the OLED text is unchanged; English untouched); 227 gateway
+tests pass. **Not deployed yet** — waiting for your approval, then re-checked live the same way.
+
 ## 10. Mobile app (prepared later, not first)
 
 - Local Wi-Fi WebSocket.
@@ -267,7 +286,7 @@ happening at Groq.
 | Phase | Content | Gate to pass |
 |---|---|---|
 | **1 (this)** | Audit, GPIO report, motor-safety core, distance monitor, controller mapping, action registry (all tested; outputs simulated); VL53L0X in diag and robot firmware; Arabic voice diagnosis + multilingual voices | builds + tests ✅; **your hardware run** (section 12) |
-| 2 | `xbox_diag` firmware: BLE pairing, raw/decoded reports, Controller Diagnostic screen; heap/stack/BLE stability logging | the 1708 pairs and all inputs read correctly on your board |
+| **2 (built)** | `pad_diag` firmware: NimBLE 2.5.2 on the existing core, authorized pairing + bonding + reconnection, two controllers, decoded + raw reports, Controller Diagnostic screen, simulated driving with the real VL53L0X, heap/stack/BLE link statistics, Wi-Fi coexistence check; guided test `tools/controller_check.py` ([CONTROLLER_GUIDE.md](CONTROLLER_GUIDE.md)) | the 1708 pairs and all inputs read correctly on your board — **waiting for your run** |
 | 3 | Controller in the robot firmware: menu skeleton, faces on LB/RB, mute on X, driving the **simulated** motors, e-stop on B; voice → action intents (EN + Egyptian AR) | inputs verified; conversation keeps working while "driving" |
 | 4 | Physical motors + servo (PWM, DRV8833) after the power checklist in section 6 | wheels-off-the-ground tests, then floor tests |
 | 5 | Game engine + Snake, Pong (1P/2P), XO | playable on the OLED with one controller |

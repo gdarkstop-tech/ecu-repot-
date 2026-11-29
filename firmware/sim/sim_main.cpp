@@ -28,6 +28,7 @@
 
 #include "face_canvas.h"
 #include "face_renderer.h"
+#include "pad_screen.h"
 #include "line_framer.h"
 #include "robot.h"
 
@@ -64,7 +65,7 @@ struct SimPlatform : IRobotPlatform {
     fflush(stdout);
   }
   void getInfo(DeviceInfo& i) override {
-    i.fw = "sim-0.7.0";
+    i.fw = "sim-0.7.1";
     i.board = "host-simulator";
     i.oledOk = true;
     i.oledAddr = 0x3C;
@@ -287,7 +288,98 @@ int runServe(const char* snapDir) {
 
 }  // namespace
 
+// Controller diagnostic screen (pad_diag firmware) with representative states.
+void runPadShots(const char* dir) {
+  mkdir(dir, 0755);
+  u8g2_t g;
+  setupDisplay(&g);
+  struct Shot {
+    const char* name;
+    PadScreenModel m;
+  };
+  std::vector<Shot> shots;
+  {
+    PadScreenModel m;  // nothing connected yet, pairing window open
+    m.pairing = true;
+    m.pairingLeftS = 42;
+    m.scanning = true;
+    m.safety = "locked";
+    m.range = "clear";
+    m.rangeMm = 450;
+    m.note = "bonds: 0";
+    shots.push_back({"pad_pairing", m});
+  }
+  {
+    PadScreenModel m;  // player 1 driving the simulated wheels
+    m.connected[0] = true;
+    m.battery[0] = 87;
+    m.rssi[0] = -52;
+    m.state.connected = true;
+    m.state.lx = 0.45f;
+    m.state.ly = 0.8f;
+    m.state.rt = 0.5f;
+    m.state.buttons = kPadRB | kPadA;
+    m.rate = 125;
+    m.maxGapMs = 24;
+    m.safety = "driving";
+    m.wheels.left = 0.68f;
+    m.wheels.right = 0.36f;
+    m.range = "clear";
+    m.rangeMm = 640;
+    shots.push_back({"pad_driving", m});
+  }
+  {
+    PadScreenModel m;  // a hand in front of the sensor: forward refused
+    m.connected[0] = true;
+    m.battery[0] = 86;
+    m.rssi[0] = -55;
+    m.state.connected = true;
+    m.state.ly = 1.0f;
+    m.state.lt = 0.7f;
+    m.rate = 118;
+    m.maxGapMs = 31;
+    m.safety = "ready";
+    m.forwardBlocked = true;
+    m.range = "obstacle";
+    m.rangeMm = 120;
+    shots.push_back({"pad_obstacle", m});
+  }
+  {
+    PadScreenModel m;  // two controllers, player 2 pressed B: emergency stop
+    m.view = 2;
+    m.connected[0] = m.connected[1] = true;
+    m.battery[0] = 85;
+    m.battery[1] = 60;
+    m.rssi[0] = -50;
+    m.rssi[1] = -63;
+    m.state.connected = true;
+    m.state.rx = -0.6f;
+    m.state.buttons = kPadB | kPadDown;
+    m.rate = 121;
+    m.maxGapMs = 40;
+    m.safety = "estop";
+    m.range = "clear";
+    m.rangeMm = 0xFFFF;
+    m.mode = "drive";
+    shots.push_back({"pad_two_players", m});
+  }
+  uint8_t frame[64 * 16];
+  for (const Shot& s : shots) {
+    drawPadScreen(&g, s.m);
+    toRowMajor(&g, frame);
+    std::string path = std::string(dir) + "/" + s.name + ".frames";
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) continue;
+    fwrite(frame, 1, sizeof(frame), f);
+    fclose(f);
+  }
+}
+
 int main(int argc, char** argv) {
+  if (argc >= 3 && strcmp(argv[1], "--pad-shots") == 0) {
+    runPadShots(argv[2]);
+    return 0;
+  }
   if (argc >= 3 && strcmp(argv[1], "--gallery") == 0) {
     runGallery(argv[2]);
     return 0;

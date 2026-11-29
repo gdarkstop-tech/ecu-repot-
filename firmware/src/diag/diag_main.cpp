@@ -17,6 +17,7 @@
 #include <esp_flash.h>
 
 #include "board_pins.h"
+#include "board_safety.h"
 
 static const char* kDiagVersion = "diag-1.0.0";
 
@@ -286,6 +287,7 @@ static void fullReport() {
 
 // ------------------------------------------------------------------ arduino
 void setup() {
+  boardSafeOutputs();  // motor driver inputs + servo signal LOW, before anything else
   Serial.begin(115200);
   USBSerial.begin(115200);
   USBSerial.setTxTimeoutMs(0);  // never block if no host has the native USB port open

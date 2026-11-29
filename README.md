@@ -38,9 +38,9 @@ cards: [docs/media/oled_gallery.png](docs/media/oled_gallery.png).*
 | | |
 |---|---|
 | ✅ Builds | `diag` and `robot` firmware compile for ESP32-S3 N16R8 |
-| 🟡 Tested without the physical robot | 138 firmware unit tests, 225 gateway tests (Groq/Gemini APIs mocked), 22 simulator checks, gateway over real HTTP, Vercel build (local CLI) |
+| 🟡 Tested without the physical robot | 150 firmware unit tests, 225 gateway tests (Groq/Gemini APIs mocked), 22 simulator checks, gateway over real HTTP, Vercel build (local CLI); deployed gateway: Arabic + English speech verified 2026-11-29 |
 | ⬜ Needs your deployment | Real Groq answers and Orpheus voice with your key: [docs/VERCEL_SETUP.md](docs/VERCEL_SETUP.md) Part G; Arabic voice check: Part H |
-| 🚧 Controller, movement and games | Plan + Phase 1 (motor-safety core with **simulated** outputs, VL53L0X distance sensor, controller mapping, action registry): [docs/BMO_EXPANSION_PLAN.md](docs/BMO_EXPANSION_PLAN.md). Motors are not driven by any firmware yet |
+| 🚧 Controller, movement and games | Phase 1 (motor-safety core with **simulated** outputs, VL53L0X, action registry) + Phase 2 (Xbox controller test firmware `pad_diag`, two controllers, pins GPIO39-42 / 21 held LOW): [docs/BMO_EXPANSION_PLAN.md](docs/BMO_EXPANSION_PLAN.md), [docs/CONTROLLER_GUIDE.md](docs/CONTROLLER_GUIDE.md). Motors are not driven by any firmware yet |
 | ⬜ Not yet on hardware | Flashing, OLED, audio, Wi-Fi, standalone conversation |
 
 Details and the full checklist: [docs/HARDWARE_VERIFICATION_REPORT.md](docs/HARDWARE_VERIFICATION_REPORT.md).

@@ -16,6 +16,7 @@
 #include <esp_heap_caps.h>
 
 #include "board_pins.h"
+#include "board_safety.h"
 #include "conversation.h"
 #include "face_renderer.h"
 #include "hw_audio.h"
@@ -30,7 +31,7 @@
 #include "vad.h"
 
 #ifndef ROBOT_FW_VERSION
-#define ROBOT_FW_VERSION "0.7.0"
+#define ROBOT_FW_VERSION "0.7.1"
 #endif
 
 using namespace robot;
@@ -335,6 +336,7 @@ void manageOffline(uint32_t now) {
 
 // ================================================================== Arduino entry points
 void setup() {
+  boardSafeOutputs();  // motor driver inputs + servo signal LOW, before anything else
   g_link.begin(115200);
   uint32_t now = millis();
 

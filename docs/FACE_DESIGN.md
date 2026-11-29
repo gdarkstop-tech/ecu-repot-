@@ -8,6 +8,19 @@ artwork is copied.
 
 ![All faces in BMO's colours](media/faces_color.png)
 
+## Approved design (2026-11-29)
+
+You approved the colour sheet above as **the** face: "this will be our face, with the design,
+everything". It is now locked by a test (`test_approved_bmo_faces_are_locked`): for every one of the
+31 faces, the pixels of each colour (ink, lip, mouth, teeth, tongue, blush, hearts, stars, tears...)
+drawn at 3x, and the SH1106 version's lit pixels, must stay within 3 % of the approved drawing. A
+change that alters a face fails the firmware tests. To change a face on purpose: get it approved,
+then regenerate the table in `firmware/test/test_face_model/test_main.cpp` with
+`make -C firmware/sim golden`.
+
+On the 3.5" ILI9488 TFT (480×320, later) the same drawing code paints these colours at 3.75×
+(480×240), leaving a 80-pixel band for status — no redesign, only a display driver.
+
 ## Important: the green screen needs a colour display
 
 The SH1106 on the robot today is a **one-colour** OLED (white, or blue/yellow depending on the

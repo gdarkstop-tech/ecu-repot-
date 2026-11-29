@@ -101,7 +101,19 @@ def write_sheet(tiles, path, order=None, cols=4) -> None:
     sheet.save(path)
 
 
+def pad_sheet(src: Path, out: Path) -> None:
+    """The controller diagnostic screen (pad_diag firmware) in its representative states."""
+    names = ["pad_pairing", "pad_driving", "pad_obstacle", "pad_two_players"]
+    tiles = [(n, frame_to_image(load_frames(src / f"{n}.frames")[0], 3)) for n in names
+             if (src / f"{n}.frames").exists()]
+    write_sheet(tiles, out / "pad_diag.png", order=names)
+    print(f"wrote {len(tiles)} controller screens to {out / 'pad_diag.png'}")
+
+
 def main() -> int:
+    if sys.argv[1] == "--pad":
+        pad_sheet(Path(sys.argv[2]), Path(sys.argv[3]))
+        return 0
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
     scenes = sorted(src.glob("*.frames"), key=lambda p: p.stat().st_mtime)

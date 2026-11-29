@@ -582,6 +582,27 @@ def step_network(report: Report, link: RobotLink, args) -> None:
               "saying that 7 plus 5 is 12?", args)
     elif ok and args.audio:
         human(report, G, "Spoken reply heard", "Did the robot SAY that 7 plus 5 is 12?", args)
+        # Arabic voice (Groq Orpheus Arabic, verified from the gateway side on 2026-11-29): now
+        # the robot's speaker. Only this counts as "Arabic speech works".
+        time.sleep(1.5)
+        link.drain()
+        t1 = time.monotonic()
+        a = link.request("turn_text", 3, text="كم سبعة زائد خمسة؟", lang="ar")
+        ar_stages = []
+        while a and a.get("ok") and time.monotonic() - t1 < 40:
+            d = link.wait_for(lambda d: d.get("evt") == "turn", 5)
+            if not d:
+                break
+            ar_stages.append(d.get("stage"))
+            if d.get("stage") in ("spoken", "failed", "audio_failed", "audio_missing"):
+                break
+        ar_ok = "reply" in ar_stages and "audio_failed" not in ar_stages and "audio_missing" not in ar_stages
+        report.add(G, "Arabic turn (text -> AI -> Arabic speech)", PASS if ar_ok else FAIL,
+                   f"stages {ar_stages}, {time.monotonic() - t1:.1f} s",
+                   hint="audio_failed/audio_missing: run gateway_client.py --speech-test ar (docs/VERCEL_SETUP.md Part H)")
+        if ar_ok:
+            human(report, G, "Arabic reply heard from the robot's speaker",
+                  "Did the robot SAY in Arabic that 7 plus 5 is 12 (سبعة زائد خمسة يساوي اثني عشر)?", args)
     link.request("mute", 2, on=True)
 
 

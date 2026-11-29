@@ -1,6 +1,6 @@
 # Hardware verification report — current status
 
-**Date:** 2026-11-29 · **Firmware:** 0.7.0 · **Gateway:** 0.7.0
+**Date:** 2026-11-29 · **Firmware:** robot 0.7.1, pad_diag 0.8.0 · **Gateway:** 0.7.0 (deployed)
 
 > **The physical ESP32-S3 has not been flashed or tested yet.** This work was done in a cloud
 > development container that has no access to the laptop's USB ports (no Remote Control folder was
@@ -50,6 +50,17 @@ Legend: ✅ verified · 🟡 verified without the physical robot (build, unit te
 | Arabic voice | Gateway path checked: correct model, voice, input size and tickets. New `/v1/diag/speech` voice check (tested with mocked Groq/Gemini APIs and over real HTTP against a local gateway with eSpeak: Arabic WAV produced), per-language voices with fallback, optional Gemini Egyptian-Arabic voice. **Arabic speech from the robot is NOT verified** |
 | Gateway tests | **225/225 pass** (10 new voice tests) |
 
+## Added in Phase 2 (controller test firmware, pins, Arabic voice)
+
+| Area | Result | How verified |
+|---|---|---|
+| Firmware unit tests | **150/150 pass**: 11 new for the Xbox BLE report decoder (sticks, 10-bit triggers, D-pad hat, all buttons, report-id prefix, the 1708's separate Xbox-button report, garbage) and PadHub (authorized pairing, reconnect keeps the player number, third controller refused, player 2 never drives, any player's B stops, holding A clears, disconnect/silence stop, link stats); 1 new lock on the approved face design | host (`pio test -e native`) |
+| Builds | `diag` 319 KB; `robot` 0.7.1 1.13 MB, 94 KB static RAM; **`pad_diag` 1.13 MB, 57 KB static RAM** (NimBLE-Arduino 2.5.2 on the same Arduino core 2.0.17) | ESP32-S3 compile, no warnings in project code |
+| Pins | Motors IN1-IN4 = GPIO39-42, servo = GPIO21; compile-time check (no shared / reserved / SPI pins; negative-tested); all five held LOW from the first line of every firmware. **GPIO39 needs a 4.7 kΩ pull-down when the DRV8833 is wired** (internal pull-up at reset, datasheet) | datasheet + build |
+| Controller | `pad_diag`: pairing, bonding, reconnection, two controllers, OLED screen, simulated driving with the VL53L0X, Wi-Fi coexistence check. **Not run on the board yet** — `python tools/controller_check.py --flash` | build; screens rendered in the simulator (`docs/media/pad_diag.png`) |
+| Arabic voice (deployed gateway) | `speaks: true` (Groq Orpheus Arabic, lulwa); Egyptian-Arabic and English turns all returned valid 24 kHz speech; Whisper read an Arabic reply back word for word. Defect found: the Arabic laughing line ("ها ها ها!") babbles for 11.6 s — fix prepared, **awaiting approval to deploy** | live HTTPS against your gateway, audio analysed + transcribed back |
+| Arabic from the robot's speaker | ⬜ not yet heard — new verifier item asks it (`verify_hardware.py --audio`) | needs your board |
+
 ## Hardware checklist (run on the laptop)
 
 Each line is produced by `tools/verify_hardware.py` unless marked *manual*.
@@ -64,13 +75,23 @@ Each line is produced by `tools/verify_hardware.py` unless marked *manual*.
 - [ ] Robot: distance sensor found, fresh readings; hand at ~8 cm = obstacle, clear when removed; surprised face (operator)
 - [ ] Robot: simulated motor-safety sequence (same checks as the simulator) passes on the board
 
+**Phase 2b — Xbox controller (`python tools/controller_check.py --flash`, docs/CONTROLLER_GUIDE.md)**
+- [ ] Controller firmware updated (Xbox Accessories) — required for Bluetooth LE
+- [ ] pad_diag boots: OLED + VL53L0X found, motor/servo pins held LOW
+- [ ] Pairs only with the pairing window open; bonds; all 17 buttons, sticks, triggers decoded
+- [ ] Report rate ≥ 30/s; longest gap; reports continue while a stick is held still
+- [ ] Simulated driving: locked → neutral → forward (clear path) → blocked by a hand → B stops → hold A clears
+- [ ] Controller off → stop; on again → reconnects by itself
+- [ ] (`--two`) second controller = player 2, never drives, its B stops
+- [ ] (`--wifi`) gateway checks over Wi-Fi while the controller is used; BLE gaps with Wi-Fi on
+
 **Phase 2 — audio (`--audio`, after wiring)**
 - [ ] INMP441 returns real samples; speech ≥ 6 dB above silence
 - [ ] Speaker tone heard (operator); mic→speaker loopback heard (operator)
 
 **Phase 3 — network + AI**
 - [ ] Voice check: `gateway_client.py --speech-test ar` → `speaks: true` (fix per docs/VERCEL_SETUP.md Part H otherwise); `--speech-test en` still `true`
-- [ ] Arabic answer heard from the robot's speaker (ask an Arabic question) — only this marks Arabic TTS as working
+- [ ] Arabic answer heard from the robot's speaker (`verify_hardware.py --audio` now asks an Arabic question) — only this marks Arabic TTS as working
 - [ ] Vercel deployment: `/healthz` shows `"ok":true`, `"version":"0.6.0"`, `"llm":"groq"`, `"llm_model":"openai/gpt-oss-120b"`, `"devices":1`, `"context_key":"CONTEXT_SECRET"` (*manual*, docs/VERCEL_SETUP.md Part G)
 - [ ] Laptop client against Vercel: "Why do cats purr?" → `"source":"llm"` (Groq), Arabic question answered in Arabic, two-turn math remembered (*manual*, Part D)
 - [ ] Voice: `gateway_client.py` without `--no-speaker` saves `reply.wav` at 24 kHz that sounds right; robot with `speaker on` speaks the answer at `volume 70`; after the daily voice quota the robot shows the answer as text (*manual*)

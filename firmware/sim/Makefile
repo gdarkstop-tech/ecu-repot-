@@ -40,6 +40,15 @@ $(BUILD)/app/%.o: %.cpp
 gallery: $(BUILD)/robot_sim
 	./$(BUILD)/robot_sim --gallery $(BUILD)/frames
 	python3 render_media.py $(BUILD)/frames ../../docs/media
+	./$(BUILD)/robot_sim --pad-shots $(BUILD)/padframes
+	python3 render_media.py --pad $(BUILD)/padframes ../../docs/media
+
+# Approved-face table for test_face_model (run only after a face change is approved).
+golden: face_golden.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) -O1 -std=gnu++17 -I../lib/robot_logic/src face_golden.cpp ../lib/robot_logic/src/face_canvas.cpp \
+	    ../lib/robot_logic/src/face_model.cpp ../lib/robot_logic/src/robot_types.cpp -o $(BUILD)/face_golden
+	./$(BUILD)/face_golden
 
 clean:
 	rm -rf $(BUILD)

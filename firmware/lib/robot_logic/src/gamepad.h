@@ -95,6 +95,7 @@ class PlayerSlots {
   bool connected(int player) const;
   int playerOf(uint64_t id) const;
   int count() const;
+  bool hasFreeSlot() const { return !used_[0] || !used_[1]; }
 
  private:
   uint64_t id_[kMax] = {0, 0};
