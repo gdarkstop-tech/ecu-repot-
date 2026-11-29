@@ -1,6 +1,6 @@
 # Hardware verification report — current status
 
-**Date:** 2026-11-29 · **Firmware:** robot 0.7.1, pad_diag 0.8.0 · **Gateway:** 0.7.0 (deployed)
+**Date:** 2026-11-29 · **Firmware:** robot 0.7.1, pad_diag 0.8.0 · **Gateway:** 0.7.1 (deployed)
 
 > **The physical ESP32-S3 has not been flashed or tested yet.** This work was done in a cloud
 > development container that has no access to the laptop's USB ports (no Remote Control folder was
@@ -58,7 +58,7 @@ Legend: ✅ verified · 🟡 verified without the physical robot (build, unit te
 | Builds | `diag` 319 KB; `robot` 0.7.1 1.13 MB, 94 KB static RAM; **`pad_diag` 1.13 MB, 57 KB static RAM** (NimBLE-Arduino 2.5.2 on the same Arduino core 2.0.17) | ESP32-S3 compile, no warnings in project code |
 | Pins | Motors IN1-IN4 = GPIO39-42, servo = GPIO21; compile-time check (no shared / reserved / SPI pins; negative-tested); all five held LOW from the first line of every firmware. **GPIO39 needs a 4.7 kΩ pull-down when the DRV8833 is wired** (internal pull-up at reset, datasheet) | datasheet + build |
 | Controller | `pad_diag`: pairing, bonding, reconnection, two controllers, OLED screen, simulated driving with the VL53L0X, Wi-Fi coexistence check. **Not run on the board yet** — `python tools/controller_check.py --flash` | build; screens rendered in the simulator (`docs/media/pad_diag.png`) |
-| Arabic voice (deployed gateway) | `speaks: true` (Groq Orpheus Arabic, lulwa); Egyptian-Arabic and English turns all returned valid 24 kHz speech; Whisper read an Arabic reply back word for word. Defect found: the Arabic laughing line ("ها ها ها!") babbles for 11.6 s — fix prepared, **awaiting approval to deploy** | live HTTPS against your gateway, audio analysed + transcribed back |
+| Arabic voice (deployed gateway) | `speaks: true` (Groq Orpheus Arabic, lulwa); Egyptian-Arabic and English turns all returned valid 24 kHz speech; Whisper read an Arabic reply back word for word. Defect found: the Arabic laughing line ("ها ها ها!") babbled for 11.6 s — **fixed in gateway 0.7.1 (deployed with approval)**: the six affected lines now give 1.3–2.3 s of speech that Whisper reads back; English unchanged | live HTTPS against your gateway, audio analysed + transcribed back |
 | Arabic from the robot's speaker | ⬜ not yet heard — new verifier item asks it (`verify_hardware.py --audio`) | needs your board |
 
 ## Hardware checklist (run on the laptop)

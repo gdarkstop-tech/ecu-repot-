@@ -337,6 +337,10 @@ see Groq's exact reason from YOUR deployment (your key stays in Vercel):
 
 Arabic speech counts as working only when you hear it from the robot's speaker.
 
+**Status 2026-11-29:** after the Arabic model's terms were accepted, `--speech-test ar` returns
+`speaks: true` on the deployed gateway; gateway 0.7.1 also stops the Arabic voice from babbling on
+repeated syllables ("ها ها ها"). Next: hear it from the robot (`verify_hardware.py --audio`).
+
 ## Part F — Changing settings later
 
 - **Environment variables only apply to new deployments.** After adding or changing one: project

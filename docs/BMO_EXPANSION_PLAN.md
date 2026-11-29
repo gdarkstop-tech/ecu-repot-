@@ -265,9 +265,22 @@ gateway (your device token injected by the session's network proxy; never seen o
 | English regression ("Why do cats purr?", "make a laughing face") | valid audio, unchanged |
 | Arabic laughing line "ها ها ها! هذا وجهي الضاحك!" | **defect:** 11.6 s of babble (Whisper could not read it) — the Arabic voice loops on repeated syllables |
 
-Fix prepared (gateway): Arabic text is made speakable before it reaches the voice (laugh runs
-dropped, stretched letters shortened; the OLED text is unchanged; English untouched); 227 gateway
-tests pass. **Not deployed yet** — waiting for your approval, then re-checked live the same way.
+Fix (gateway 0.7.1, deployed with your approval): Arabic text is made speakable before it reaches
+the voice (laugh runs dropped, stretched letters shortened; the OLED text is unchanged; English
+untouched). Live re-check on the deployed 0.7.1 (reply audio transcribed back by the gateway's Whisper):
+
+| Reply | Audio | Whisper heard |
+|---|---|---|
+| "ها ها ها! هذا وجهي الضاحك!" | 1.3 s (was 11.6 s of babble) | "هذا وجهه ضاحك" |
+| "هه هه هه... هذا وجهي الشقي!" | 1.3 s | "هذا وجه الشقيق" |
+| "واااه! هذا وجهي الباكي!" | 2.1 s | "واه هذا وجه الباكي" |
+| "هي هي هي! توقف، هذا يدغدغني!" | 2.2 s | "توكف هذا يدغدغني" |
+| "ها ها ها! ضحكتك تضحكني أيضا!" | 1.9 s | "ضحكتك تضحكني أيضا" |
+| "آآه... هذا وجهي النعسان." | 2.3 s | "آه، هدو وچه انده سان" (the least clear one) |
+| English "Ha ha ha! This is my laughing face!" | 4.7 s, unchanged | "This is my laughing face." |
+
+Remaining: the voice speaks Saudi-dialect Arabic (Egyptian sentences are read in a Saudi accent);
+Arabic from the robot's own speaker is still to be heard on the board.
 
 ## 10. Mobile app (prepared later, not first)
 
