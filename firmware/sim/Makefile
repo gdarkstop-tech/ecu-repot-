@@ -3,6 +3,7 @@
 #
 #   make            build ./build/robot_sim
 #   make gallery    render every expression/screen to ../../docs/media (PNG + GIF)
+#   make hq         render the colour 480x320 screens (games, controller check) to ../../docs/media/hq
 #
 # Requires the U8g2 and ArduinoJson sources that PlatformIO downloads:
 #   cd firmware && pio pkg install -e robot
@@ -43,6 +44,19 @@ gallery: $(BUILD)/robot_sim
 	./$(BUILD)/robot_sim --pad-shots $(BUILD)/padframes
 	python3 render_media.py --pad $(BUILD)/padframes ../../docs/media
 
+# Colour screens for the 3.5" ILI9488 (480x320): the firmware's own drawing code + game logic.
+HQ_SRC := $(wildcard ../lib/robot_gfx/src/*.cpp) $(wildcard ../lib/robot_games/src/*.cpp) hq_preview.cpp
+HQ_INC := -I../lib/robot_gfx/src -I../lib/robot_games/src -I../lib/robot_logic/src
+
+$(BUILD)/hq_preview: $(HQ_SRC) $(wildcard ../lib/robot_gfx/src/*.h) $(wildcard ../lib/robot_games/src/*.h)
+	@mkdir -p $(BUILD)
+	$(CXX) -O2 -std=gnu++17 -Wall -Wextra $(HQ_INC) $(HQ_SRC) -o $@
+
+hq: $(BUILD)/hq_preview
+	@mkdir -p $(BUILD)/hq
+	./$(BUILD)/hq_preview $(BUILD)/hq
+	python3 render_hq.py $(BUILD)/hq ../../docs/media
+
 # Approved-face table for test_face_model (run only after a face change is approved).
 golden: face_golden.cpp
 	@mkdir -p $(BUILD)
@@ -53,4 +67,4 @@ golden: face_golden.cpp
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all gallery clean
+.PHONY: all gallery hq clean
