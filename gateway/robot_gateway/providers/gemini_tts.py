@@ -87,8 +87,8 @@ class GeminiTTS:
     def pieces(self, text: str, lang: str = "en") -> list[str]:
         return split_for_speech(speakable(text, lang), MAX_PIECE_CHARS)[: self.max_chunks]
 
-    def _body(self, piece: str, lang: str) -> dict:
-        voice: dict = {"voice": self.voices[lang]}
+    def _body(self, piece: str, lang: str, name: str | None = None) -> dict:
+        voice: dict = {"voice": name or self.voices[lang]}
         if self.languages.get(lang):
             voice["language"] = self.languages[lang]
         return {"model": self.model,
@@ -96,8 +96,8 @@ class GeminiTTS:
                 "response_format": {"type": "audio", "mime_type": "audio/l16", "sample_rate": self.rate},
                 "generation_config": {"speech_config": [voice]}}
 
-    def _one(self, client: httpx.Client, piece: str, lang: str) -> bytes:
-        r = _send(lambda: client.post("/interactions", json=self._body(piece, lang)), "tts", self.name, self.model)
+    def _one(self, client: httpx.Client, piece: str, lang: str, name: str | None = None) -> bytes:
+        r = _send(lambda: client.post("/interactions", json=self._body(piece, lang, name)), "tts", self.name, self.model)
         _check(r, "tts", self.name, self.model)
         try:
             b64 = _find_audio(r.json())
@@ -121,14 +121,23 @@ class GeminiTTS:
             raise ProviderError("tts_bad_audio", retryable=False)
         return limit_peak(resample(pcm, rate, self.rate))
 
-    def synthesize_chunks(self, text: str, language: str) -> Iterator[Speech]:
+    def voice_for(self, lang: str, pref: str | None) -> str:
+        p = (pref or "").strip().lower()
+        if p == "male":
+            return "Charon"
+        if p == "female":
+            return "Kore"
+        return self.voices[lang]
+
+    def synthesize_chunks(self, text: str, language: str, voice: str | None = None) -> Iterator[Speech]:
         lang = "ar" if language == "ar" else "en"
+        chosen = self.voice_for(lang, voice)
         pieces = self.pieces(text, lang)
         with httpx.Client(base_url=self.base_url, headers={"x-goog-api-key": self.key},
                           timeout=self.timeout, transport=self.transport) as client:
             for i, piece in enumerate(pieces):
                 try:
-                    pcm = self._one(client, piece, lang)
+                    pcm = self._one(client, piece, lang, chosen)
                 except ProviderError:
                     if i == 0:
                         raise
@@ -136,9 +145,9 @@ class GeminiTTS:
                     return
                 yield Speech((silence(GAP_SECONDS, self.rate) if i else b"") + pcm, self.rate)
 
-    def synthesize(self, text: str, language: str) -> Speech:
-        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language)), self.rate)
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
+        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language, voice)), self.rate)
 
-    def describe(self, lang: str) -> str:
-        return f"{self.model} voice={self.voices['ar' if lang == 'ar' else 'en']} " \
+    def describe(self, lang: str, voice: str | None = None) -> str:
+        return f"{self.model} voice={self.voice_for('ar' if lang == 'ar' else 'en', voice)} " \
                f"lang={self.languages.get('ar' if lang == 'ar' else 'en') or '-'}"

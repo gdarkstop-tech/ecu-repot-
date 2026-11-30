@@ -71,6 +71,10 @@ bool SettingsStore::load(Settings& s) {
   if (p.isKey("mic_ch")) p.getString("mic_ch", s.micChannel, sizeof(s.micChannel));
   s.speaker = p.getBool("spk", s.speaker);
   s.lightScreen = p.getBool("scr_light", s.lightScreen);
+  {
+    String v = p.getString("voice", s.voice);
+    copy(s.voice, sizeof(s.voice), v.c_str());
+  }
   p.end();
   return true;
 }
@@ -130,6 +134,11 @@ bool SettingsStore::set(Settings& s, const char* key, const char* v, char* err, 
   } else if (strcmp(key, "screen") == 0) {
     if (strcmp(v, "light") && strcmp(v, "dark")) ok = fail("screen_light_dark");
     else { s.lightScreen = strcmp(v, "light") == 0; p.putBool("scr_light", s.lightScreen); }
+  } else if (strcmp(key, "voice") == 0) {
+    bool word = strlen(v) >= 2 && strlen(v) < sizeof(s.voice);
+    for (const char* c = v; *c && word; c++) word = *c >= 'a' && *c <= 'z';
+    if (!word) ok = fail("voice_male_female_or_name");
+    else { copy(s.voice, sizeof(s.voice), v); p.putString("voice", v); }
   } else if (strcmp(key, "mic_channel") == 0) {
     if (strcmp(v, "left") && strcmp(v, "right")) ok = fail("mic_left_right");
     else { copy(s.micChannel, sizeof(s.micChannel), v); p.putString("mic_ch", v); }

@@ -218,8 +218,16 @@ bool GatewayClient::startUtterance(const int16_t* pcm, size_t samples, uint32_t 
   return true;
 }
 
+void GatewayClient::armPreview(const char* voice) {
+  snprintf(previewVoice_, sizeof(previewVoice_), "%s", voice ? voice : "");
+  preview_ = true;
+}
+
 bool GatewayClient::startText(const char* text, const char* lang) {
-  if (!ready() || g_busy) return false;
+  if (!ready() || g_busy) {
+    preview_ = false;
+    return false;
+  }
   utf8CopyTruncate(text_, sizeof(text_), text);
   snprintf(lang_, sizeof(lang_), "%s", lang && *lang ? lang : s_->lang);
   cancel_ = false;
@@ -317,6 +325,10 @@ void GatewayClient::execute() {
   // The conversation so far, sealed by the gateway (lets a serverless gateway remember it).
   if (context_[0]) http.addHeader("X-Robot-Context", context_);
   http.addHeader("X-Robot-Lang", job_ == Job::Text ? lang_ : s_->lang);
+  bool preview = job_ == Job::Text && preview_;
+  preview_ = false;  // a preview is used once
+  const char* voice = preview && previewVoice_[0] ? previewVoice_ : s_->voice;
+  if (voice[0]) http.addHeader("X-Robot-Voice", voice);  // "male" by default
   http.addHeader("X-Robot-Age", String(s_->childAge));
   http.addHeader("X-Robot-Fw", ROBOT_FW_VERSION);
   // No speaker: ask for the full answer as text and no speech audio (saves time and TTS cost).
@@ -332,6 +344,10 @@ void GatewayClient::execute() {
     JsonDocument body;
     body["text"] = text_;
     body["lang"] = lang_;
+    if (preview) {
+      body["preview"] = true;  // the gateway answers "this is my voice" in that voice (no AI call)
+      body["voice"] = voice;
+    }
     String json;
     serializeJson(body, json);
     http.addHeader("Content-Type", "application/json");

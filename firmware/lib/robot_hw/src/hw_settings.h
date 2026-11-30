@@ -23,6 +23,10 @@ struct Settings {
   char micChannel[6] = "left";    // left | right (depends on the INMP441 L/R pin)
   bool speaker = false;           // MAX98357A installed? false = answers shown as text on the OLED
   bool lightScreen = true;        // BMO look: lit screen, dark face (false: dark screen, lit face)
+  // Spoken voice: "male" (default, the owner's choice), "female", or a voice name
+  // (Arabic fahad / sultan / abdullah / lulwa / noura / aisha, English troy / austin / daniel /
+  // hannah / autumn / diana). Sent to the gateway with every request (X-Robot-Voice).
+  char voice[17] = "male";
 
   bool wifiConfigured() const { return wifiSsid[0] != 0; }
   bool gatewayConfigured() const { return gatewayUrl[0] != 0 && deviceToken[0] != 0; }

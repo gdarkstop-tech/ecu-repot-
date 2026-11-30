@@ -20,18 +20,18 @@ from .base import ProviderError, Speech, TextToSpeech
 log = logging.getLogger("gateway.provider")
 
 
-def chunks_of(tts: TextToSpeech, text: str, lang: str) -> Iterator[Speech]:
+def chunks_of(tts: TextToSpeech, text: str, lang: str, voice: str | None = None) -> Iterator[Speech]:
     chunked = getattr(tts, "synthesize_chunks", None)
     if chunked is not None:
-        yield from chunked(text, lang)
+        yield from chunked(text, lang, voice)
     else:
-        yield tts.synthesize(text, lang)
+        yield tts.synthesize(text, lang, voice)
 
 
-def describe(tts: TextToSpeech, lang: str) -> str:
+def describe(tts: TextToSpeech, lang: str, voice: str | None = None) -> str:
     d = getattr(tts, "describe", None)
     if d is not None:
-        return d(lang)
+        return d(lang, voice)
     models = getattr(tts, "models", None)
     if isinstance(models, dict) and lang in models:
         voices = getattr(tts, "voices", {}) or {}
@@ -57,11 +57,11 @@ class MultilingualTTS:
     def _fit(self, sp: Speech) -> Speech:
         return sp if sp.sample_rate == self.rate else Speech(resample(sp.pcm, sp.sample_rate, self.rate), self.rate)
 
-    def synthesize_chunks(self, text: str, language: str) -> Iterator[Speech]:
+    def synthesize_chunks(self, text: str, language: str, voice: str | None = None) -> Iterator[Speech]:
         lang = "ar" if language == "ar" else "en"
         last: ProviderError | None = None
         for i, tts in enumerate(self.chain(lang)):
-            pieces = chunks_of(tts, text, lang)
+            pieces = chunks_of(tts, text, lang, voice)
             try:
                 first = next(pieces, None)
             except ProviderError as exc:
@@ -77,5 +77,5 @@ class MultilingualTTS:
             return
         raise last or ProviderError("tts_no_voice", retryable=False)
 
-    def synthesize(self, text: str, language: str) -> Speech:
-        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language)), self.rate)
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
+        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language, voice)), self.rate)

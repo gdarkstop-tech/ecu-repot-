@@ -127,6 +127,7 @@ void emitConfig() {
   doc["gateway_url"] = g_settings.gatewayUrl;
   doc["device_token_set"] = g_settings.deviceToken[0] != 0;
   doc["lang"] = g_settings.lang;
+  doc["voice"] = g_settings.voice;
   doc["child_age"] = g_settings.childAge;
   doc["volume"] = g_settings.volume;
   doc["mic_gain"] = g_settings.micGain;
@@ -205,6 +206,20 @@ bool Platform::runCommand(const DebugCommand& c, char* err, size_t n) {
         return false;
       }
       if (!g_conv.submitText(c.text, c.value, now)) return snprintf(err, n, "busy"), false;
+      return true;
+    case CmdType::VoicePreview:
+      // "Listen before you choose": the gateway speaks a fixed greeting in that voice (no AI
+      // call). The setting itself is changed only with `config voice ...`.
+      if (!g_gw.ready()) {
+        snprintf(err, n, !g_wifi.connected() ? "wifi_not_connected"
+                         : !g_settings.gatewayConfigured() ? "gateway_not_configured"
+                         : g_gw.authRejected() ? "auth_rejected" : "not_ready");
+        return false;
+      }
+      if (!g_spk.installed()) return snprintf(err, n, "speaker_driver_not_installed"), false;
+      g_gw.armPreview(c.key);
+      if (!g_conv.submitText("voice preview", c.value[0] ? c.value : g_settings.lang, now))
+        return snprintf(err, n, "busy"), false;
       return true;
     case CmdType::Loopback:
       if (!g_mic.installed() || !g_spk.installed() || !g_uttStorage) return snprintf(err, n, "audio_not_ready"), false;

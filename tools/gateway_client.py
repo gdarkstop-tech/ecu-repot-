@@ -6,6 +6,8 @@
     python tools/gateway_client.py --url ... --token ... --wav question.wav     (16-bit mono WAV)
     python tools/gateway_client.py --url ... --token ... --tone 1.5            (synthetic 1.5 s sound)
     python tools/gateway_client.py --url ... --token ... --speech-test ar      (why Arabic is / is not spoken)
+    python tools/gateway_client.py --url ... --token ... --voices ar           (a WAV of every Arabic voice)
+    python tools/gateway_client.py --url ... --token ... --voice sultan --text "..."   (answer in that voice)
 
 Several --text turns form one conversation: like the robot, each request sends back the
 context token ("ctx") of the previous reply, so the gateway remembers the conversation even
@@ -45,10 +47,13 @@ def main() -> int:
     g.add_argument("--tone", type=float)
     g.add_argument("--speech-test", choices=["ar", "en"],
                    help="try each configured voice for this language; saves speech_test_<lang>.wav")
+    g.add_argument("--voices", choices=["ar", "en"], help="save voice_<name>.wav for every voice of the language")
     ap.add_argument("--lang", default="auto")
     ap.add_argument("--age", default="6")
     ap.add_argument("--no-speaker", action="store_true", help="text-only answers (robot without a speaker)")
     ap.add_argument("--out", default="reply.wav")
+    ap.add_argument("--voice", default="", help="male | female | a voice name (fahad, sultan, abdullah, lulwa, "
+                                                "noura, aisha / troy, austin, daniel, hannah, autumn, diana)")
     args = ap.parse_args()
 
     base = args.url.rstrip("/")
@@ -65,9 +70,32 @@ def main() -> int:
 
         if not args.token:
             sys.exit("device token required (--token or ROBOT_TOKEN)")
+        if args.voices:
+            names = {"ar": ["fahad", "sultan", "abdullah", "lulwa", "noura", "aisha"],
+                     "en": ["troy", "austin", "daniel", "hannah", "autumn", "diana"]}[args.voices]
+            ok = 0
+            for name in names:
+                r = c.post(f"{base}/v1/diag/speech", headers={"Authorization": f"Bearer {args.token}"},
+                           json={"lang": args.voices, "audio": True, "voice": name})
+                b = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+                audio = b.get("audio")
+                if r.status_code == 200 and audio:
+                    import base64
+                    with wave.open(f"voice_{name}.wav", "wb") as w:
+                        w.setnchannels(1)
+                        w.setsampwidth(2)
+                        w.setframerate(audio["sample_rate"])
+                        w.writeframes(base64.b64decode(audio["data"]))
+                    ok += 1
+                    print(f"  voice_{name}.wav")
+                else:
+                    v0 = (b.get("voices") or [{}])[0]
+                    print(f"  {name}: HTTP {r.status_code} {v0.get('error', b.get('error', ''))}")
+            print(f"{ok}/{len(names)} voices saved: listen, then on the robot: set voice <name>")
+            return 0 if ok else 1
         if args.speech_test:
             r = c.post(f"{base}/v1/diag/speech", headers={"Authorization": f"Bearer {args.token}"},
-                       json={"lang": args.speech_test, "audio": True})
+                       json={"lang": args.speech_test, "audio": True, **({"voice": args.voice} if args.voice else {})})
             print(f"HTTP {r.status_code}")
             try:
                 b = r.json()
@@ -87,6 +115,8 @@ def main() -> int:
                 print(f"saved {name}: play it to hear the voice the robot would use")
             return 0 if b.get("speaks") else 1
         headers = {"Authorization": f"Bearer {args.token}", "X-Robot-Lang": args.lang, "X-Robot-Age": args.age}
+        if args.voice:
+            headers["X-Robot-Voice"] = args.voice
         if args.no_speaker:
             headers["X-Robot-Output"] = "text"
         ctx = ""

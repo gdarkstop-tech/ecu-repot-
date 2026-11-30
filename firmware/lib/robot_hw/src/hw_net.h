@@ -63,6 +63,8 @@ class GatewayClient : public IGateway {
   bool ready() const override;
   bool startUtterance(const int16_t* pcm, size_t samples, uint32_t sampleRate) override;
   bool startText(const char* text, const char* lang) override;
+  // The next text request is a voice preview ("this is my voice") spoken in `voice`.
+  void armPreview(const char* voice);
   GatewayPoll poll(GatewayReply& reply, char* err, size_t errLen, bool& recoverable) override;
   void cancel() override { cancel_ = true; }
 
@@ -98,6 +100,8 @@ class GatewayClient : public IGateway {
   uint32_t rate_ = 16000;
   char text_[kMaxTextBytes + 1] = {0};
   char lang_[8] = {0};
+  bool preview_ = false;          // this text job is a voice preview
+  char previewVoice_[17] = {0};
 
   GatewayReply reply_;
   char err_[48] = {0};

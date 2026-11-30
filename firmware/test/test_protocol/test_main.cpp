@@ -164,6 +164,28 @@ void test_deep_nesting_rejected() {
   TEST_ASSERT_EQUAL((int)ParseError::BadJson, (int)parse("{\"cmd\":\"ping\",\"x\":{\"y\":{\"z\":1}}}", c));
 }
 
+void test_voice_preview_takes_a_safe_voice_word_and_language() {
+  DebugCommand c;
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"voice_preview\",\"voice\":\"fahad\",\"lang\":\"ar\"}", c));
+  TEST_ASSERT_EQUAL((int)CmdType::VoicePreview, (int)c.type);
+  TEST_ASSERT_EQUAL_STRING("fahad", c.key);
+  TEST_ASSERT_EQUAL_STRING("ar", c.value);
+  DebugCommand d;  // no voice: the default choice (male), language from the settings
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"voice_preview\"}", d));
+  TEST_ASSERT_EQUAL_STRING("male", d.key);
+  TEST_ASSERT_EQUAL_STRING("", d.value);
+  const char* bad[] = {"{\"cmd\":\"voice_preview\",\"voice\":\"Fahad\"}",          // not lowercase
+                       "{\"cmd\":\"voice_preview\",\"voice\":\"a\"}",              // too short
+                       "{\"cmd\":\"voice_preview\",\"voice\":\"x-y\"}",            // not a word
+                       "{\"cmd\":\"voice_preview\",\"voice\":\"abcdefghijklmnopq\"}",  // 17 letters
+                       "{\"cmd\":\"voice_preview\",\"voice\":7}",
+                       "{\"cmd\":\"voice_preview\",\"voice\":\"troy\",\"lang\":\"fr\"}"};
+  for (const char* s : bad) {
+    DebugCommand e;
+    TEST_ASSERT_EQUAL_MESSAGE((int)ParseError::BadParam, (int)parse(s, e), s);
+  }
+}
+
 void test_framer_lines_crlf_and_empty() {
   LineFramer f;
   const char* in = "\r\n{\"a\":1}\r\n\n";
@@ -222,6 +244,7 @@ int main() {
   RUN_TEST(test_read_command_takes_long_text);
   RUN_TEST(test_reading_time_scales_and_clamps);
   RUN_TEST(test_deep_nesting_rejected);
+  RUN_TEST(test_voice_preview_takes_a_safe_voice_word_and_language);
   RUN_TEST(test_framer_lines_crlf_and_empty);
   RUN_TEST(test_framer_overflow_discards_until_newline_then_recovers);
   RUN_TEST(test_utf8_truncate_never_splits);

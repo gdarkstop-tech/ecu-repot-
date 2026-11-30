@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -99,6 +100,15 @@ def _config_warnings(settings: Settings, devices: int) -> list[str]:
     if settings.stt_provider == "mock":
         warnings.append("STT_PROVIDER is mock: spoken words are not understood")
     return warnings
+
+
+_VOICE_NAME = re.compile(r"[a-z]{2,16}")
+
+
+def robot_voice(value: str | None) -> str | None:
+    """X-Robot-Voice: "male", "female" or a voice name — a short lowercase word, or nothing."""
+    v = (value or "").strip().lower()
+    return v if _VOICE_NAME.fullmatch(v) else None
 
 
 def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = None,
@@ -189,6 +199,7 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
                          x_robot_age: str | None = Header(default=None),
                          x_robot_output: str | None = Header(default=None),
                          x_robot_context: str | None = Header(default=None),
+                         x_robot_voice: str | None = Header(default=None),
                          x_debug_transcript: str | None = Header(default=None)) -> JSONResponse:
         rate = _parse_l16(request.headers.get("content-type"))
         if not limiter.allow(dev.id):
@@ -201,7 +212,8 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         debug = x_debug_transcript if settings.allow_debug_transcript else None
         output = "text" if (x_robot_output or "").lower() == "text" else "audio"
         session, mem = memory.load(dev.id, x_robot_context)
-        result = await run_in_threadpool(run_or_502, pipeline.run_audio, session, pcm, rate, lang, age, debug, output)
+        result = await run_in_threadpool(run_or_502, pipeline.run_audio, session, pcm, rate, lang, age, debug, output,
+                                         robot_voice(x_robot_voice))
         return finish(dev, session, mem, result)
 
     @app.post("/v1/turns/text")
@@ -209,7 +221,8 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
                         x_robot_lang: str | None = Header(default=None),
                         x_robot_age: str | None = Header(default=None),
                         x_robot_output: str | None = Header(default=None),
-                        x_robot_context: str | None = Header(default=None)) -> JSONResponse:
+                        x_robot_context: str | None = Header(default=None),
+                        x_robot_voice: str | None = Header(default=None)) -> JSONResponse:
         if not limiter.allow(dev.id):
             raise HTTPException(429, {"error": "rate_limited"})
         raw = await _read_limited(request, 8192)
@@ -219,12 +232,16 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
             assert isinstance(text, str)
         except (ValueError, KeyError, AssertionError, TypeError):
             raise HTTPException(400, {"error": "expected_json_text"}) from None
-        if not text.strip() or len(text) > settings.max_text_chars:
-            raise HTTPException(400, {"error": "bad_text_length"})
+        voice = robot_voice(data.get("voice") if isinstance(data.get("voice"), str) else x_robot_voice)
         lang, age = robot_prefs(data.get("lang") or x_robot_lang, x_robot_age)
         output = "text" if (x_robot_output or data.get("output") or "").lower() == "text" else "audio"
         session, mem = memory.load(dev.id, x_robot_context)
-        result = await run_in_threadpool(run_or_502, pipeline.run_text, session, text, lang, age, output)
+        if data.get("preview") is True:  # "this is my voice" in the requested voice (no model call)
+            result = await run_in_threadpool(run_or_502, pipeline.run_preview, session, lang, voice, output)
+            return finish(dev, session, mem, result)
+        if not text.strip() or len(text) > settings.max_text_chars:
+            raise HTTPException(400, {"error": "bad_text_length"})
+        result = await run_in_threadpool(run_or_502, pipeline.run_text, session, text, lang, age, output, voice)
         return finish(dev, session, mem, result)
 
     @app.post("/v1/diag/speech")
@@ -241,7 +258,8 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         lang = data.get("lang", "ar")
         if lang not in ("en", "ar"):
             raise HTTPException(400, {"error": "lang_must_be_en_or_ar"})
-        body = await run_in_threadpool(check_voices, tts, lang, bool(data.get("audio", False)))
+        voice = robot_voice(data.get("voice")) if isinstance(data.get("voice"), str) else None
+        body = await run_in_threadpool(check_voices, tts, lang, bool(data.get("audio", False)), voice)
         log.info("speech check device=%s lang=%s speaks=%s codes=%s", dev.id, lang, body["speaks"],
                  [v.get("error", "ok") for v in body["voices"]])
         return JSONResponse(body)

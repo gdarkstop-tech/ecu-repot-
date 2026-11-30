@@ -162,7 +162,7 @@ class OpenAITTS:
             raise ProviderError("OPENAI_TTS_MODEL not set", retryable=False)
         self.base_url, self.model, self.voice = base_url, model, voice
 
-    def synthesize(self, text: str, language: str) -> Speech:
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
         try:
             with _client(self.base_url, os.environ.get("OPENAI_API_KEY", "")) as c:
                 r = c.post("/audio/speech", json={"model": self.model, "voice": self.voice,

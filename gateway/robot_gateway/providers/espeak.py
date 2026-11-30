@@ -23,7 +23,7 @@ class EspeakTTS:
         if not self.binary:
             raise ProviderError("espeak_not_installed", retryable=False)
 
-    def synthesize(self, text: str, language: str) -> Speech:
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
         voice = VOICES.get(language, "en-us")
         try:
             # Text goes via stdin (never the command line) so it cannot be read as options.

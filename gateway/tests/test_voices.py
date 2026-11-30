@@ -12,6 +12,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from conftest import AUTH, TOKEN
+from test_llm_pipeline import FakeLLM
 from robot_gateway.app import create_app
 from robot_gateway.config import Settings
 from robot_gateway.devices import DeviceRegistry, hash_token
@@ -48,8 +49,9 @@ class Voice:
     def __init__(self, name, rate=24000, error=None):
         self.name, self.rate, self.error, self.calls = name, rate, error, []
 
-    def synthesize(self, text, language):
+    def synthesize(self, text, language, voice=None):
         self.calls.append(language)
+        self.voices_asked = getattr(self, "voices_asked", []) + [voice]
         if self.error:
             raise ProviderError(self.error, retryable=False)
         return Speech(tone_pcm(0.2, self.rate), self.rate)
@@ -191,7 +193,7 @@ def test_voice_check_with_real_groq_client_and_mocked_api_terms_error():
     c = client_with(groq)
     ar = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "ar"}).json()
     assert ar["speaks"] is False and ar["voices"][0]["error"] == "tts_terms_required"
-    assert "orpheus-arabic-saudi" in ar["voices"][0]["model"] and "lulwa" in ar["voices"][0]["model"]
+    assert "orpheus-arabic-saudi" in ar["voices"][0]["model"] and "fahad" in ar["voices"][0]["model"]
     en = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "en"}).json()
     assert en["speaks"] is True and "audio" not in en  # audio only when asked for
     assert FAKE_KEY not in json.dumps(ar) + json.dumps(en)
@@ -233,3 +235,58 @@ def test_groq_arabic_request_never_contains_a_laugh_run():
     tts.synthesize("ها ها ها! هذا وجهي الضاحك!", "ar")
     tts.synthesize("Ha ha ha! This is my laughing face!", "en")
     assert seen == ["هذا وجهي الضاحك!", "Ha ha ha! This is my laughing face!"]
+
+
+# ------------------------------------------------------------------ male / female voice choice + preview
+def test_groq_voice_choice_by_gender_or_name():
+    seen = []
+
+    def fake(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content)["voice"])
+        return httpx.Response(200, content=wav_of(tone_pcm(0.2), 24000), headers={"content-type": "audio/wav"})
+
+    tts = GroqOrpheusTTS(FAKE_KEY, transport=httpx.MockTransport(fake))
+    for lang, pref in (("ar", None), ("ar", "male"), ("ar", "female"), ("ar", "sultan"), ("ar", "troy"),
+                       ("en", None), ("en", "female"), ("en", "daniel"), ("en", "<script>")):
+        tts.synthesize("hello" if lang == "en" else "مرحبا", lang, pref)
+    # default male; gender picks that gender; a name of THIS language is used; anything else = default
+    assert seen == ["fahad", "fahad", "lulwa", "sultan", "fahad", "troy", "hannah", "daniel", "troy"]
+    configured_female = GroqOrpheusTTS(FAKE_KEY, voices={"ar": "noura"})
+    assert configured_female.voice_for("ar", "female") == "noura" and configured_female.voice_for("ar", "male") == "fahad"
+
+
+def test_robot_voice_reaches_the_speech_and_survives_the_serverless_ticket():
+    v = Voice("v")
+    c = client_with(v)
+    b = c.post("/v1/turns/text", headers={**AUTH, "X-Robot-Voice": "Female"}, json={"text": "make a laughing face"}).json()
+    rel = b["audio"]["path"]
+    assert c.get(rel, headers=AUTH).status_code == 200
+    assert v.voices_asked[-1] == "female"  # header -> ticket -> synthesis on the audio GET
+    c.post("/v1/turns/text", headers={**AUTH, "X-Robot-Voice": "rm -rf /"}, json={"text": "make a sad face"})
+    path = c.post("/v1/turns/text", headers=AUTH, json={"text": "make a sad face"}).json()["audio"]["path"]
+    c.get(path, headers=AUTH)
+    assert v.voices_asked[-1] is None  # nothing / junk -> the gateway's default voice
+
+
+def test_voice_preview_speaks_a_fixed_greeting_without_the_model():
+    llm = FakeLLM("never")
+    reg = DeviceRegistry(None, f"robot-1:{hash_token(TOKEN)}")
+    v = Voice("v")
+    c = TestClient(create_app(Settings(), stt=MockSTT(), llm=llm, tts=v, registry=reg, stateless=True,
+                              context_secret=b"s" * 32))
+    b = c.post("/v1/turns/text", headers=AUTH, json={"text": "", "preview": True, "lang": "ar", "voice": "sultan"}).json()
+    assert b["source"] == "preview" and b["lang"] == "ar" and "بيمو" in b["reply_text"] and b["display"]["rtl"]
+    c.get(b["audio"]["path"], headers=AUTH)
+    assert v.voices_asked[-1] == "sultan" and llm.calls == []
+    en = c.post("/v1/turns/text", headers=AUTH, json={"text": "", "preview": True, "lang": "en"}).json()
+    assert en["reply_text"].startswith("Hi! I'm BMO")
+
+
+def test_voice_check_can_try_a_specific_voice():
+    def fake(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=wav_of(tone_pcm(0.2), 24000), headers={"content-type": "audio/wav"})
+
+    c = client_with(GroqOrpheusTTS(FAKE_KEY, transport=httpx.MockTransport(fake)))
+    for voice in ("abdullah", "fahad", "sultan", "lulwa", "noura", "aisha"):
+        b = c.post("/v1/diag/speech", headers=AUTH, json={"lang": "ar", "voice": voice}).json()
+        assert b["speaks"] and f"voice={voice}" in b["voices"][0]["model"]

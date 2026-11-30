@@ -59,4 +59,6 @@ class TextToSpeech(Protocol):
     name: str
     rate: int  # sample rate of the PCM it returns (needed before synthesis on serverless hosts)
 
-    def synthesize(self, text: str, language: str) -> Speech: ...
+    # voice: the robot's choice — "male", "female" or one of the provider's voice names; providers
+    # that have no choice ignore it.
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech: ...

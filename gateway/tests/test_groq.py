@@ -237,7 +237,7 @@ def test_orpheus_request_shape_and_playable_pcm():
     sp = groq_tts(fake).synthesize("Hello! [cheerful] I am your robot friend.", "en")
     body = fake.bodies("/audio/speech")[0]
     assert str(fake.requests[0].url) == "https://api.groq.com/openai/v1/audio/speech"
-    assert body == {"model": "canopylabs/orpheus-v1-english", "voice": "hannah",
+    assert body == {"model": "canopylabs/orpheus-v1-english", "voice": "troy",  # male default (owner)
                     "input": "Hello! I am your robot friend.", "response_format": "wav"}
     assert sp.sample_rate == 24000 and len(sp.pcm) % 2 == 0
     samples = array.array("h", sp.pcm)
@@ -249,7 +249,7 @@ def test_arabic_uses_the_saudi_model_and_voice():
     fake = FakeGroq()
     groq_tts(fake).synthesize("مرحبا يا صديقي", "ar")
     assert fake.bodies("/audio/speech")[0]["model"] == "canopylabs/orpheus-arabic-saudi"
-    assert fake.bodies("/audio/speech")[0]["voice"] == "lulwa"
+    assert fake.bodies("/audio/speech")[0]["voice"] == "fahad"  # male default (owner, 2026-11-30)
 
 
 @pytest.mark.parametrize("kind", ["stereo_48k", "float32", "streaming_header", "loud"])
@@ -305,10 +305,11 @@ def test_tts_errors(monkeypatch, caplog):
 def test_factory_builds_orpheus_with_configured_voices(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
     monkeypatch.setenv("TTS_PROVIDER", "groq")
-    monkeypatch.setenv("GROQ_TTS_VOICE_EN", "troy")
+    monkeypatch.setenv("GROQ_TTS_VOICE_EN", "hannah")
     monkeypatch.setenv("GROQ_TTS_MAX_CHUNKS", "3")
+    monkeypatch.delenv("GROQ_TTS_VOICE_AR", raising=False)
     tts = build_tts(Settings.from_env())
-    assert (tts.name, tts.rate, tts.voices["en"], tts.voices["ar"], tts.max_chunks) == ("groq", 24000, "troy", "lulwa", 3)
+    assert (tts.name, tts.rate, tts.voices["en"], tts.voices["ar"], tts.max_chunks) == ("groq", 24000, "hannah", "fahad", 3)
 
 
 # ------------------------------------------------------------------ through the gateway (as the robot)

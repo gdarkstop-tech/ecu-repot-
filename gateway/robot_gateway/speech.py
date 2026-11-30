@@ -51,8 +51,8 @@ class StoredSpeech:
     def __init__(self, tts: TextToSpeech, store: AudioStore) -> None:
         self.tts, self.store = tts, store
 
-    def deliver(self, device_id: str, text: str, lang: str) -> dict | None:
-        speech = self.tts.synthesize(text, lang)  # ProviderError -> the caller adds a warning
+    def deliver(self, device_id: str, text: str, lang: str, voice: str | None = None) -> dict | None:
+        speech = self.tts.synthesize(text, lang, voice)  # ProviderError -> the caller adds a warning
         pcm = _bounded(speech.pcm)
         if not pcm:
             return None
@@ -77,12 +77,16 @@ class TicketSpeech:
             raise ProviderError("tts_rate_unknown", retryable=False)
         return rate
 
-    def deliver(self, device_id: str, text: str, lang: str, now: float | None = None) -> dict | None:
+    def deliver(self, device_id: str, text: str, lang: str, voice: str | None = None,
+                now: float | None = None) -> dict | None:
         rate = self._rate()
         exp = int((time.time() if now is None else now) + self.ttl)
         cut = text
         while len(cut) >= 12:
-            ticket = self.sealer.seal({"x": cut, "l": lang, "r": rate, "e": exp}, device_id)
+            payload = {"x": cut, "l": lang, "r": rate, "e": exp}
+            if voice:
+                payload["v"] = voice
+            ticket = self.sealer.seal(payload, device_id)
             if len(ticket) <= TICKET_MAX_CHARS:
                 # Duration and size are known only after synthesis on the GET.
                 return {"path": f"/v1/turns/{ticket}/audio", "format": "pcm_s16le", "sample_rate": rate}
@@ -96,13 +100,14 @@ class TicketSpeech:
         if t is None or not isinstance(t.get("e"), int) or t["e"] < now or not isinstance(t.get("x"), str):
             return None
         lang = t.get("l") if t.get("l") in ("en", "ar") else "en"
+        voice = t.get("v") if isinstance(t.get("v"), str) else None
         chunked = getattr(self.tts, "synthesize_chunks", None)
         if chunked is None:
-            speech = self.tts.synthesize(t["x"], lang)
+            speech = self.tts.synthesize(t["x"], lang, voice)
             if speech.sample_rate != t.get("r"):
                 raise ProviderError("tts_rate_mismatch", retryable=False)
             return _bounded(speech.pcm), speech.sample_rate
-        pieces = iter(chunked(t["x"], lang))
+        pieces = iter(chunked(t["x"], lang, voice))
         first = next(pieces, None)  # ProviderError here becomes the HTTP status of the GET
         if first is None:
             return b"", t["r"]

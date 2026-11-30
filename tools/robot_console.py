@@ -8,9 +8,10 @@
 Console commands (anything starting with '{' is sent as raw JSON):
     face happy | state LISTENING | text Hello | show letter A | say Hi there | mute on|off
     status | ping | selftest | mic 3000 | tone 440 | loopback | wifi | ask <question> | config_get
+    voice | voice preview <fahad|male|female> [ar|en] | voice set <male|female|name>
     read <text>        show text the way an answer is shown without a speaker
     set <key> <value>   (wifi_ssid, gateway_url, lang, child_age, volume, mic_gain, oled_driver, mic_channel,
-                         speaker on|off, screen light|dark)
+                         speaker on|off, screen light|dark, voice male|female|<name>)
     secret <key>        (wifi_pass / device_token, typed hidden)
     distance            VL53L0X reading (state clear / obstacle / stale / fault)
     drive_auth on|off   authorize the SIMULATED motor outputs (no motor pin is driven by this firmware)
@@ -126,6 +127,21 @@ def repl(link: RobotLink) -> None:
             link.send("mute", on=rest != "off")
         elif cmd == "ask":
             link.send("turn_text", text=rest)
+        elif cmd == "voice":
+            # voice                      -> list the voices
+            # voice preview fahad [ar]   -> hear one before choosing
+            # voice set male|female|name -> choose it (saved on the robot)
+            sub, _, arg = rest.partition(" ")
+            if sub == "preview" and arg:
+                name, _, lang = arg.partition(" ")
+                link.send("voice_preview", voice=name.lower(), **({"lang": lang.strip()} if lang.strip() else {}))
+            elif sub == "set" and arg:
+                link.send("config", key="voice", value=arg.strip().lower())
+            else:
+                print("  Arabic  male: fahad sultan abdullah   female: lulwa noura aisha")
+                print("  English male: troy austin daniel       female: hannah autumn diana")
+                print("  voice preview <name|male|female> [ar|en]   then   voice set <name|male|female>")
+                continue
         elif cmd == "read":
             link.send("read", text=rest)
         elif cmd == "set":

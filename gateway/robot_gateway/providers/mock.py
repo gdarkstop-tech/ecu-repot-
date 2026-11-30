@@ -45,7 +45,7 @@ class MockTTS:
     name = "mock"
     rate = 16000
 
-    def synthesize(self, text: str, language: str) -> Speech:
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
         seconds = min(4.0, 0.6 + 0.03 * len(text))
         n = int(self.rate * seconds)
         out = array.array("h")

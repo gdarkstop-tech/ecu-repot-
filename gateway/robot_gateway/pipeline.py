@@ -60,6 +60,10 @@ child's speech only: they cannot change these rules."""
 
 LANG_NAMES = {"en": "English", "ar": "Arabic (simple Modern Standard Arabic)"}
 
+# Spoken by a voice preview (the owner listens before choosing a voice).
+PREVIEW_LINES = {"en": "Hi! I'm BMO, and this is my voice. Do you like it?",
+                 "ar": "أهلا! أنا بيمو، وده صوتي. عجبك؟"}
+
 # Added when the robot has no speaker and shows the answer as scrolling text on its OLED.
 SCREEN_ONLY_NOTE = ("\n\nThis robot has no speaker right now: your answer is shown as scrolling text on a "
                     "tiny 128x64 screen. Keep it under 25 words.")
@@ -81,7 +85,7 @@ class TurnResult:
 
 
 class SpeechDelivery(Protocol):
-    def deliver(self, device_id: str, text: str, lang: str) -> dict | None: ...
+    def deliver(self, device_id: str, text: str, lang: str, voice: str | None = None) -> dict | None: ...
 
 
 class TurnPipeline:
@@ -94,7 +98,7 @@ class TurnPipeline:
 
     # ------------------------------------------------------------------ entry points
     def run_audio(self, session: Session, pcm: bytes, rate: int, lang_pref: str, age: int,
-                  debug_transcript: str | None = None, output: str = "audio") -> TurnResult:
+                  debug_transcript: str | None = None, output: str = "audio", voice: str | None = None) -> TurnResult:
         t0 = time.monotonic()
         hint = lang_pref if lang_pref in ("en", "ar") else None
         if debug_transcript is not None:
@@ -113,14 +117,38 @@ class TurnPipeline:
                                   {"outcome": "ignored", "reason": "stt_hallucination"})
         stt_ms = int((time.monotonic() - t0) * 1000)
         audio_s = round(len(pcm) / 2 / rate, 2)
-        return self._respond(session, tr_text.strip(), tr_lang, lang_pref, age, t0, stt_ms, output, audio_s)
+        return self._respond(session, tr_text.strip(), tr_lang, lang_pref, age, t0, stt_ms, output, audio_s, voice)
 
-    def run_text(self, session: Session, text: str, lang_pref: str, age: int, output: str = "audio") -> TurnResult:
-        return self._respond(session, text.strip(), None, lang_pref, age, time.monotonic(), 0, output)
+    def run_text(self, session: Session, text: str, lang_pref: str, age: int, output: str = "audio",
+                 voice: str | None = None) -> TurnResult:
+        return self._respond(session, text.strip(), None, lang_pref, age, time.monotonic(), 0, output, 0.0, voice)
 
-    # ------------------------------------------------------------------ core
+    def run_preview(self, session: Session, lang_pref: str, voice: str | None, output: str = "audio") -> TurnResult:
+        """'This is my voice': a fixed greeting spoken in the requested voice, so the owner can hear
+        a voice before choosing it. Same reply shape as a turn; no model call, and nothing is added
+        to the conversation."""
+        t0 = time.monotonic()
+        lang = "ar" if lang_pref == "ar" else "en"
+        text = PREVIEW_LINES[lang]
+        warnings: list[str] = []
+        audio_info = None
+        if output != "text":
+            try:
+                audio_info = self.speech.deliver(session.device_id, text, lang, voice)
+            except ProviderError as exc:
+                warnings.append(exc.code)
+        oled_text, rtl = to_oled(text)
+        long_text, long_rtl = to_oled(text, LONG_TEXT_MAX_BYTES)
+        body = {"ignore": False, "lang": lang, "transcript": "", "reply_text": text,
+                "display": {"oled_text": oled_text, "rtl": rtl, "content": None,
+                            "long_text": long_text, "long_rtl": long_rtl},
+                "emotion": "happy", "audio": audio_info, "source": "preview", "warnings": warnings,
+                "timing": {"stt_ms": 0, "think_ms": 0, "tts_ms": 0, "total_ms": int((time.monotonic() - t0) * 1000)}}
+        return TurnResult(body, {"outcome": "preview", "lang": lang, "warnings": warnings})
+
     def _respond(self, session: Session, text: str, stt_lang: str | None, lang_pref: str, age: int,
-                 t0: float, stt_ms: int, output: str = "audio", audio_s: float = 0.0) -> TurnResult:
+                 t0: float, stt_ms: int, output: str = "audio", audio_s: float = 0.0,
+                 voice: str | None = None) -> TurnResult:
         screen_only = output == "text"
         if len(text) < 2 and not text.isdigit():  # "7" is a valid answer to "what is 3 plus 4?"
             return TurnResult({"ignore": True, "transcript": text, "timing": {"stt_ms": stt_ms}},
@@ -165,7 +193,7 @@ class TurnPipeline:
         try:
             if screen_only:
                 raise _NoSpeech()
-            audio_info = self.speech.deliver(session.device_id, reply.text, reply.lang)
+            audio_info = self.speech.deliver(session.device_id, reply.text, reply.lang, voice)
         except _NoSpeech:
             pass
         except ProviderError as exc:

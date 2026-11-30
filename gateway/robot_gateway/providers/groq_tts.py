@@ -34,7 +34,19 @@ MAX_WAV_BYTES = 8_000_000      # refuse absurd responses instead of buffering th
 GAP_SECONDS = 0.12             # pause between pieces of one answer
 
 DEFAULT_MODELS = {"en": "canopylabs/orpheus-v1-english", "ar": "canopylabs/orpheus-arabic-saudi"}
-DEFAULT_VOICES = {"en": "hannah", "ar": "lulwa"}
+# Every Orpheus voice by language and gender (console.groq.com/docs/text-to-speech/orpheus).
+VOICES = {
+    "ar": {"male": ("fahad", "sultan", "abdullah"), "female": ("lulwa", "noura", "aisha")},
+    "en": {"male": ("troy", "austin", "daniel"), "female": ("hannah", "autumn", "diana")},
+}
+DEFAULT_VOICES = {"en": "troy", "ar": "fahad"}  # the owner chose a male voice (2026-11-30)
+
+
+def gender_of(lang: str, voice: str) -> str | None:
+    for g, names in VOICES.get(lang, {}).items():
+        if voice in names:
+            return g
+    return None
 
 
 def clean_for_speech(text: str) -> str:
@@ -114,8 +126,24 @@ class GroqOrpheusTTS:
     def pieces(self, text: str, lang: str = "en") -> list[str]:
         return split_for_speech(speakable(text, lang))[: self.max_chunks]
 
-    def _one(self, client: httpx.Client, piece: str, lang: str) -> bytes:
-        model, voice = self.models[lang], self.voices[lang]
+    def voice_for(self, lang: str, pref: str | None) -> str:
+        """The robot's choice wins: a voice name of this language, or "male" / "female" (the
+        configured voice if it has that gender, else that gender's first voice). Anything else:
+        the configured voice."""
+        configured = self.voices[lang]
+        p = (pref or "").strip().lower()
+        if gender_of(lang, p):
+            return p
+        if p in ("male", "female"):
+            return configured if gender_of(lang, configured) == p else VOICES[lang][p][0]
+        return configured
+
+    def describe(self, lang: str, voice: str | None = None) -> str:
+        lang = "ar" if lang == "ar" else "en"
+        return f"{self.models[lang]} voice={self.voice_for(lang, voice)}"
+
+    def _one(self, client: httpx.Client, piece: str, lang: str, voice: str) -> bytes:
+        model = self.models[lang]
         body = {"model": model, "voice": voice, "input": piece, "response_format": "wav"}
         r = _send(lambda: client.post("/audio/speech", json=body), "tts", self.name, model)
         _check(r, "tts", self.name, model)
@@ -128,16 +156,17 @@ class GroqOrpheusTTS:
             raise ProviderError("tts_bad_audio", retryable=False) from exc
         return limit_peak(resample(pcm, rate, self.rate))
 
-    def synthesize_chunks(self, text: str, language: str) -> Iterator[Speech]:
+    def synthesize_chunks(self, text: str, language: str, voice: str | None = None) -> Iterator[Speech]:
         """Yields one Speech per piece, so playback can start after the first one. An error on the
         first piece propagates; a later one ends the answer early (what was spoken stays spoken)."""
         lang = "ar" if language == "ar" else "en"
+        name = self.voice_for(lang, voice)
         pieces = self.pieces(text, lang)
         with httpx.Client(base_url=self.base_url, headers={"Authorization": f"Bearer {self.key}"},
                           timeout=self.timeout, transport=self.transport) as client:
             for i, piece in enumerate(pieces):
                 try:
-                    pcm = self._one(client, piece, lang)
+                    pcm = self._one(client, piece, lang, name)
                 except ProviderError:
                     if i == 0:
                         raise
@@ -145,5 +174,5 @@ class GroqOrpheusTTS:
                     return
                 yield Speech((silence(GAP_SECONDS, self.rate) if i else b"") + pcm, self.rate)
 
-    def synthesize(self, text: str, language: str) -> Speech:
-        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language)), self.rate)
+    def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
+        return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language, voice)), self.rate)

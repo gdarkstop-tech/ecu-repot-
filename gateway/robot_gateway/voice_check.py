@@ -44,15 +44,15 @@ def _chain(tts: TextToSpeech, lang: str) -> list[TextToSpeech]:
     return chain(lang) if callable(chain) else [tts]
 
 
-def check_voices(tts: TextToSpeech, lang: str, include_audio: bool) -> dict:
+def check_voices(tts: TextToSpeech, lang: str, include_audio: bool, voice: str | None = None) -> dict:
     lang = "ar" if lang == "ar" else "en"
     results = []
     audio_b64, audio_rate = None, 0
-    for i, voice in enumerate(_chain(tts, lang)):
-        item: dict = {"order": i + 1, "provider": voice.name, "model": describe(voice, lang)}
+    for i, provider in enumerate(_chain(tts, lang)):
+        item: dict = {"order": i + 1, "provider": provider.name, "model": describe(provider, lang, voice)}
         t0 = time.monotonic()
         try:
-            first = next(chunks_of(voice, PHRASES[lang], lang), None)
+            first = next(chunks_of(provider, PHRASES[lang], lang, voice), None)
             if first is None or not first.pcm:
                 raise ProviderError("tts_no_speech", retryable=False)
             item.update(ok=True, sample_rate=first.sample_rate,

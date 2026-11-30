@@ -1,6 +1,7 @@
 #include "debug_protocol.h"
 
 #include <ArduinoJson.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -12,7 +13,7 @@ namespace {
 const char* const kCmdNames[] = {"ping",   "hello",    "status",     "state", "face",     "text",      "show",
                                  "say",    "mute",     "clear",      "selftest", "config", "config_get", "reboot",
                                  "i2c_scan", "mic_test", "tone",     "wifi_scan", "turn_text", "loopback", "read",
-                                 "drive",    "drive_auth", "estop",  "distance",  "action"};
+                                 "drive",    "drive_auth", "estop",  "distance",  "action", "voice_preview"};
 static_assert(sizeof(kCmdNames) / sizeof(kCmdNames[0]) == (size_t)CmdType::kCount, "cmd names");
 
 bool lookupCmd(const char* s, CmdType& out) {
@@ -173,6 +174,25 @@ ParseError parseCommand(const char* line, size_t len, DebugCommand& out, const c
         pe = readString(o, "lang", out.value, sizeof(out.value), false, true, out.truncated, detail);
       }
       break;
+    case CmdType::VoicePreview: {
+      // voice -> key (a lowercase word: male, female or a voice name), lang -> value
+      bool vt = false;
+      pe = readString(o, "voice", out.key, sizeof(out.key), false, true, vt, detail);
+      if (pe != ParseError::None) break;
+      if (!out.key[0]) snprintf(out.key, sizeof(out.key), "male");
+      bool word = !vt && strlen(out.key) >= 2 && strlen(out.key) <= 16;
+      for (const char* c = out.key; *c && word; c++) word = *c >= 'a' && *c <= 'z';
+      if (!word) {
+        if (detail) *detail = "voice";
+        return ParseError::BadParam;
+      }
+      pe = readString(o, "lang", out.value, sizeof(out.value), false, true, out.truncated, detail);
+      if (pe == ParseError::None && out.value[0] && strcmp(out.value, "ar") != 0 && strcmp(out.value, "en") != 0) {
+        if (detail) *detail = "lang";
+        return ParseError::BadParam;
+      }
+      break;
+    }
     case CmdType::Show: {
       JsonVariantConst k = o["kind"];
       if (!k.is<const char*>() || !parseContentKind(k.as<const char*>(), out.kind)) {

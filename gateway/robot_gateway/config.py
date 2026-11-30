@@ -72,8 +72,8 @@ class Settings:
     llm_temperature: float = 0.6
     groq_tts_model_en: str = "canopylabs/orpheus-v1-english"
     groq_tts_model_ar: str = "canopylabs/orpheus-arabic-saudi"
-    groq_tts_voice_en: str = "hannah"
-    groq_tts_voice_ar: str = "lulwa"
+    groq_tts_voice_en: str = "troy"     # male (owner's choice); the robot's `voice` setting overrides
+    groq_tts_voice_ar: str = "fahad"
     groq_tts_max_chunks: int = 2         # pieces of <= 200 characters spoken per answer
     # Gemini text-to-speech (opt-in; GEMINI_API_KEY). Egyptian Arabic via language ar-EG.
     gemini_tts_model: str = "gemini-3.8-flash-tts"
@@ -135,8 +135,8 @@ class Settings:
             llm_temperature=_float("LLM_TEMPERATURE", 0.6),
             groq_tts_model_en=os.environ.get("GROQ_TTS_MODEL_EN") or "canopylabs/orpheus-v1-english",
             groq_tts_model_ar=os.environ.get("GROQ_TTS_MODEL_AR") or "canopylabs/orpheus-arabic-saudi",
-            groq_tts_voice_en=os.environ.get("GROQ_TTS_VOICE_EN") or "hannah",
-            groq_tts_voice_ar=os.environ.get("GROQ_TTS_VOICE_AR") or "lulwa",
+            groq_tts_voice_en=os.environ.get("GROQ_TTS_VOICE_EN") or "troy",
+            groq_tts_voice_ar=os.environ.get("GROQ_TTS_VOICE_AR") or "fahad",
             groq_tts_max_chunks=_int("GROQ_TTS_MAX_CHUNKS", 2),
             tts_provider_ar=os.environ.get("TTS_PROVIDER_AR", "").strip().lower(),
             tts_fallback_en=os.environ.get("TTS_FALLBACK_EN", "").strip().lower(),

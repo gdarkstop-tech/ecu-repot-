@@ -48,6 +48,7 @@ enum class CmdType : uint8_t {
   EStop,      // emergency stop {on: true = stop (default), false = clear}
   Distance,   // report the VL53L0X distance monitor
   Action,     // run an allowlisted hardware action {name, ...args} (action_registry.h)
+  VoicePreview,  // hear a voice before choosing it {voice: male|female|name, lang: ar|en}
   kCount
 };
 const char* toString(CmdType t);
