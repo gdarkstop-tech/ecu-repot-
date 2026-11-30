@@ -77,7 +77,7 @@ void loop() {
   g_chess->newGame();
   g_chess->play(chess::squareOf(4, 1), chess::squareOf(4, 3));
   static Snake sn;
-  sn.reset(22, 13, 3);
+  sn.reset(14, 14, 3);
   static Pong pg;
   pg.reset(true);
   ui::PlayerInfo who;
@@ -86,10 +86,8 @@ void loop() {
   ui::PadView pv;
   pv.connected[0] = true;
   pv.state.buttons = robot::kPadA;
-  ui::MenuItem items[4] = {{"XO", "1-2 players", 0}, {"Chess", "1-2 players", 1}, {"Snake", "Eat and grow", 2},
-                           {"Ping Pong", "1-2 players", 3}};
   Serial.println("Drawing each screen (time to fill the frame buffer; sending it to the panel is extra):");
-  bench("menu", [&](gfx::Canvas& c) { ui::drawGameMenu(c, items, 4, 1); });
+  bench("menu", [&](gfx::Canvas& c) { ui::drawGameMenu(c, ui::kGames, ui::kGameCount, 0); });
   bench("xo", [&](gfx::Canvas& c) { ui::drawXo(c, xo, who); });
   bench("chess", [&](gfx::Canvas& c) { ui::drawChess(c, *g_chess, cu, who); });
   bench("snake", [&](gfx::Canvas& c) { ui::drawSnake(c, sn); });

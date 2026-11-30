@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "chess.h"
+#include "four.h"
+#include "memory.h"
 #include "pong.h"
 #include "snake.h"
 #include "ui_games.h"
@@ -59,9 +61,7 @@ int main(int argc, char** argv) {
   vsBmo.level = Difficulty::Medium;
 
   // ---- menu
-  ui::MenuItem items[4] = {{"XO", "1-2 players", 0}, {"Chess", "1-2 players", 1},
-                           {"Snake", "Eat and grow", 2}, {"Pong", "1-2 players", 3}};
-  ui::drawGameMenu(c, items, 4, 1);
+  ui::drawGameMenu(c, ui::kGames, ui::kGameCount, 0);
   save("01_menu");
 
   // ---- XO
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
 
   // ---- snake
   Snake sn;
-  sn.reset(22, 13, 7);
+  sn.reset(14, 14, 7);
   // A careful autopilot (preview only): head for the food, never into a wall or the body.
   auto safe = [&](Snake::Dir d) {
     Snake::Cell h = sn.segment(0);
@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     Snake::Cell f = sn.food();
     return 100 - (abs(f.x - h.x) + abs(f.y - h.y));
   };
-  while (!sn.over() && sn.length() < 16) {
+  while (!sn.over() && sn.length() < 12) {
     Snake::Dir best = sn.dir();
     int bestScore = -2;
     for (int d = 0; d < 4; d++) {
@@ -155,6 +155,50 @@ int main(int argc, char** argv) {
   for (int t = 0; t < 2600; t += 16) pg.update(16, (pg.ballY() > pg.paddleY(0)) ? 0.9f : -0.9f, 0);
   ui::drawPong(c, pg, vsBmo);
   save("09_pong_play");
+
+  // ---- game setup (before a game: solo or with a friend, BMO's level)
+  ui::SetupView sv{"Tic-Tac-Toe", "Classic XO game", ui::kIconXo, ui::pal::purple, 0, Difficulty::Medium};
+  ui::drawGameSetup(c, sv);
+  save("01b_setup_xo");
+
+  // ---- four in a row
+  Four four;
+  four.reset(Four::Yellow);
+  four.winsYellow = 2, four.winsRed = 1;
+  const int cols[] = {3, 3, 2, 4, 4, 2, 5, 1};
+  for (int col : cols) four.drop(col);
+  four.cursor = 1;
+  ui::drawFour(c, four, vsBmo);
+  save("11_four_play");
+  four.reset(Four::Yellow);
+  const int win[] = {0, 1, 1, 2, 2, 3, 2, 3, 3, 6, 3};  // yellow climbs a diagonal 0..3
+  for (int col : win) four.drop(col);
+  ui::drawFour(c, four, vsBmo, 0);
+  save("12_four_win");
+
+  // ---- memory match
+  Memory mem;
+  mem.reset(1, 5);
+  // find two pairs and leave one wrong pair open
+  int found = 0;
+  for (int a2 = 0; a2 < Memory::kCards && found < 2; a2++)
+    for (int b2 = a2 + 1; b2 < Memory::kCards && found < 2; b2++)
+      if (!mem.matched(a2) && !mem.matched(b2) && mem.face(a2) == mem.face(b2)) {
+        mem.flip(a2), mem.update(300), mem.flip(b2), mem.update(500);
+        found++;
+      }
+  for (int i = 0; i < 4; i++) mem.update(10000), mem.flip(i), mem.update(200);  // a few misses
+  mem.update(2000);
+  int open1 = -1, open2 = -1;
+  for (int i = 0; i < Memory::kCards && open2 < 0; i++)
+    if (!mem.matched(i)) {
+      if (open1 < 0) open1 = i;
+      else if (mem.face(i) != mem.face(open1)) open2 = i;
+    }
+  mem.flip(open1), mem.flip(open2);
+  mem.cursor = open2;
+  ui::drawMemory(c, mem);
+  save("13_memory_play");
 
   // ---- controller check
   ui::PadView pv;

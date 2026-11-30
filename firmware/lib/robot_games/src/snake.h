@@ -16,7 +16,7 @@ class Snake {
   };
   enum class Dir : uint8_t { Up, Right, Down, Left };
 
-  void reset(int w = 22, int h = 13, uint32_t seed = 1);
+  void reset(int w = 14, int h = 14, uint32_t seed = 1);  // the colour screen shows 14 x 14
   void turn(Dir d);         // queued; ignored if it would reverse into the neck
   bool update(uint32_t ms);  // true if the snake moved this call
   bool over() const { return over_; }

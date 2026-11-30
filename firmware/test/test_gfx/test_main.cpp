@@ -99,7 +99,7 @@ void test_strip_rendering_equals_full_screen_for_every_screen() {
   cg.newGame();
   cg.play(games::chess::squareOf(4, 1), games::chess::squareOf(4, 3));
   static games::Snake sn;
-  sn.reset(22, 13, 3);
+  sn.reset(14, 14, 3);
   static games::Pong pg;
   pg.reset(true);
   ui::PlayerInfo who;
@@ -110,14 +110,12 @@ void test_strip_rendering_equals_full_screen_for_every_screen() {
   pv.connected[0] = true;
   pv.state.buttons = robot::kPadA | robot::kPadUp;
   pv.state.lx = 0.4f;
-  ui::MenuItem items[4] = {{"XO", "1-2 players", 0}, {"Chess", "1-2 players", 1}, {"Snake", "Eat and grow", 2},
-                           {"Ping Pong", "1-2 players", 3}};
   assertStripsMatchFull([&](Canvas& c) { ui::drawXo(c, xo, who); }, "xo");
   assertStripsMatchFull([&](Canvas& c) { ui::drawChess(c, cg, cu, who); }, "chess");
   assertStripsMatchFull([&](Canvas& c) { ui::drawSnake(c, sn); }, "snake");
   assertStripsMatchFull([&](Canvas& c) { ui::drawPong(c, pg, who); }, "pong");
   assertStripsMatchFull([&](Canvas& c) { ui::drawPadScreen(c, pv); }, "controller");
-  assertStripsMatchFull([&](Canvas& c) { ui::drawGameMenu(c, items, 4, 1); }, "menu");
+  assertStripsMatchFull([&](Canvas& c) { ui::drawGameMenu(c, ui::kGames, ui::kGameCount, 0); }, "menu");
 }
 
 int main() {

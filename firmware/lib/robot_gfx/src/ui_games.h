@@ -3,6 +3,8 @@
 // Drawing is idempotent, so the robot may redraw only a changed band and get the same pixels.
 #pragma once
 #include "chess.h"
+#include "four.h"
+#include "memory.h"
 #include "pong.h"
 #include "snake.h"
 #include "ui_theme.h"
@@ -19,6 +21,29 @@ struct PlayerInfo {
 };
 const char* levelName(games::Difficulty d);
 
+// ---- menu and game setup
+struct MenuItem {
+  const char* title;
+  int icon;      // GameIcon
+  Color accent;  // the game's colour
+  bool ready;    // false: shown as "Soon"
+};
+// The robot's games in menu order (ready = playable now; others are shown as "Soon").
+constexpr int kGameCount = 8;
+extern const MenuItem kGames[kGameCount];
+void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected);
+
+struct SetupView {
+  const char* title;
+  const char* subtitle;
+  int icon;
+  Color accent;
+  int selected = 0;  // 0 play solo, 1 play with a friend, 2 BMO's level
+  games::Difficulty level = games::Difficulty::Medium;
+};
+void drawGameSetup(Canvas& c, const SetupView& v);
+
+// ---- games
 void drawXo(Canvas& c, const games::Xo& g, const PlayerInfo& who, uint32_t animMs = 0);
 
 struct ChessUi {
@@ -32,13 +57,8 @@ void drawChess(Canvas& c, const games::chess::ChessGame& g, const ChessUi& ui, c
 
 void drawSnake(Canvas& c, const games::Snake& g, bool paused = false);
 void drawPong(Canvas& c, const games::Pong& g, const PlayerInfo& who);
-
-// Game picker: the playable games as cards; `selected` is highlighted.
-struct MenuItem {
-  const char* title;
-  const char* subtitle;
-  int icon;  // 0 XO, 1 chess, 2 snake, 3 pong
-};
-void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected);
+// Four in a Row: player 1 = Yellow, BMO / player 2 = Red.
+void drawFour(Canvas& c, const games::Four& g, const PlayerInfo& who, int overChoice = 0);
+void drawMemory(Canvas& c, const games::Memory& g);
 
 }  // namespace ui

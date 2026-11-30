@@ -7,6 +7,8 @@
 #include <initializer_list>
 
 #include "chess.h"
+#include "four.h"
+#include "memory.h"
 #include "pong.h"
 #include "snake.h"
 #include "xo.h"
@@ -379,6 +381,100 @@ void test_pong_bmo_returns_the_ball_and_hard_beats_easy_at_defending() {
   TEST_ASSERT_TRUE(rallies[2] <= rallies[0]);  // Hard concedes no more than Easy
 }
 
+// ------------------------------------------------------------------ four in a row
+void test_four_wins_across_down_diagonal_and_full_columns() {
+  Four f;
+  f.reset(Four::Yellow);
+  const int across[] = {0, 0, 1, 1, 2, 2, 3};  // yellow: bottom row 0..3
+  for (int c : across) f.drop(c);
+  TEST_ASSERT_EQUAL(Four::Yellow, f.winner());
+  TEST_ASSERT_EQUAL(1, f.winsYellow);
+  TEST_ASSERT_EQUAL(-1, f.drop(4));  // over
+  f.reset(Four::Red);
+  const int down[] = {5, 0, 5, 0, 5, 0, 5};  // red: column 5 four high
+  for (int c : down) f.drop(c);
+  TEST_ASSERT_EQUAL(Four::Red, f.winner());
+  TEST_ASSERT_EQUAL(5, f.winCols()[0]);
+  f.reset(Four::Yellow);
+  const int diag[] = {0, 1, 1, 2, 2, 3, 2, 3, 3, 6, 3};  // yellow on (0,0) (1,1) (2,2) (3,3)
+  for (int c : diag) f.drop(c);
+  TEST_ASSERT_EQUAL(Four::Yellow, f.winner());
+  f.reset(Four::Yellow);
+  for (int i = 0; i < Four::kRows; i++) TEST_ASSERT_TRUE(f.drop(6) >= 0);
+  TEST_ASSERT_FALSE(f.canDrop(6));
+  TEST_ASSERT_EQUAL(-1, f.drop(6));
+}
+
+void test_four_bmo_wins_and_blocks_without_touching_the_game() {
+  Rng rng(9);
+  Four f;
+  f.reset(Four::Yellow);
+  const int setup[] = {0, 6, 1, 6, 2};  // yellow threatens column 3; red (BMO) to move
+  for (int c : setup) f.drop(c);
+  int lastC = f.lastCol(), wins = f.winsYellow + f.winsRed;
+  for (Difficulty d : {Difficulty::Medium, Difficulty::Hard}) TEST_ASSERT_EQUAL(3, f.bestMove(d, rng));
+  TEST_ASSERT_EQUAL(lastC, f.lastCol());  // the search changed nothing
+  TEST_ASSERT_EQUAL(wins, f.winsYellow + f.winsRed);
+  TEST_ASSERT_FALSE(f.over());
+  f.drop(4);  // yellow ignores... red now has 6,6: give red a win in column 6
+  f.reset(Four::Red);
+  const int win[] = {6, 0, 6, 0, 6, 1};  // red has three in column 6; red to move
+  for (int c : win) f.drop(c);
+  TEST_ASSERT_EQUAL(6, f.bestMove(Difficulty::Hard, rng));
+}
+
+// ------------------------------------------------------------------ memory match
+void test_memory_pairs_mismatch_and_finish() {
+  Memory m;
+  m.reset(1, 3);
+  int count[Memory::kPairs] = {0};
+  for (int i = 0; i < Memory::kCards; i++) count[m.face(i)]++;
+  for (int k = 0; k < Memory::kPairs; k++) TEST_ASSERT_EQUAL(2, count[k]);
+  // a wrong pair: both visible, then both closed after the look time
+  int a = 0, b = 1;
+  while (m.face(b) == m.face(a)) b++;
+  TEST_ASSERT_TRUE(m.flip(a));
+  TEST_ASSERT_TRUE(m.flip(b));
+  TEST_ASSERT_FALSE(m.flip(5));  // two are open: wait
+  TEST_ASSERT_TRUE(m.open(a) && m.open(b));
+  m.update(Memory::kLookMs - 1);
+  TEST_ASSERT_TRUE(m.open(a));
+  m.update(1);
+  TEST_ASSERT_FALSE(m.open(a) || m.open(b));
+  TEST_ASSERT_EQUAL(1, m.moves());
+  // find every pair
+  for (int i = 0; i < Memory::kCards; i++)
+    for (int j = i + 1; j < Memory::kCards; j++)
+      if (!m.matched(i) && !m.matched(j) && m.face(i) == m.face(j)) {
+        TEST_ASSERT_TRUE(m.flip(i));
+        TEST_ASSERT_TRUE(m.flip(j));
+        TEST_ASSERT_TRUE(m.matched(i) && m.matched(j));
+        m.update(100);
+      }
+  TEST_ASSERT_TRUE(m.over());
+  TEST_ASSERT_EQUAL(Memory::kPairs, m.pairs());
+  TEST_ASSERT_EQUAL(1 + Memory::kPairs, m.moves());
+  uint32_t t = m.elapsedMs();
+  m.update(5000);
+  TEST_ASSERT_EQUAL_UINT32(t, m.elapsedMs());  // the clock stops at the end
+}
+
+void test_memory_two_players_take_turns_on_a_miss() {
+  Memory m;
+  m.reset(2, 4);
+  int a = 0, b = 1;
+  while (m.face(b) == m.face(a)) b++;
+  m.flip(a), m.flip(b), m.update(Memory::kLookMs);
+  TEST_ASSERT_EQUAL(1, m.player());
+  for (int j = 1; j < Memory::kCards; j++)
+    if (m.face(j) == m.face(0)) {
+      m.flip(0), m.flip(j);
+      break;
+    }
+  TEST_ASSERT_EQUAL(1, m.score(1));
+  TEST_ASSERT_EQUAL(1, m.player());  // a found pair: same player again
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_xo_rules_win_draw_and_scores);
@@ -398,5 +494,9 @@ int main() {
   RUN_TEST(test_snake_eats_and_turn_queue);
   RUN_TEST(test_pong_serve_bounce_and_score);
   RUN_TEST(test_pong_bmo_returns_the_ball_and_hard_beats_easy_at_defending);
+  RUN_TEST(test_four_wins_across_down_diagonal_and_full_columns);
+  RUN_TEST(test_four_bmo_wins_and_blocks_without_touching_the_game);
+  RUN_TEST(test_memory_pairs_mismatch_and_finish);
+  RUN_TEST(test_memory_two_players_take_turns_on_a_miss);
   return UNITY_END();
 }
