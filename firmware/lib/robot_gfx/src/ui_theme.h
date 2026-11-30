@@ -68,7 +68,10 @@ void gamepadIcon(Canvas& c, float cx, float cy, float w, Color body, Color detai
 void disc(Canvas& c, float cx, float cy, float r, bool yellow, uint8_t alpha = 255);  // glossy game disc
 
 // Game art for menu tiles and title screens, in a box of about 80 x 56 at scale 1.
-enum GameIcon : uint8_t { kIconChess, kIconXo, kIconSnake, kIconFour, kIconPong, kIconBricks, kIconMemory, kIconBlocks };
+enum GameIcon : uint8_t {
+  kIconChess, kIconXo, kIconSnake, kIconFour, kIconPong, kIconBricks, kIconMemory, kIconBlocks,
+  kIconSimon, kIconRps, kIconReaction, kIconCheckers, kIconTanks, kIconSnakeDuel
+};
 void gameArt(Canvas& c, int icon, float cx, float cy, float scale = 1.0f);
 // XO marks
 void markX(Canvas& c, float cx, float cy, float s, uint8_t alpha = 255, bool glow = true);

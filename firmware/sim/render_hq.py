@@ -20,10 +20,19 @@ def main() -> None:
     out = media / "hq"
     out.mkdir(parents=True, exist_ok=True)
     shots = []
+    anim = []
     for ppm in sorted(src.glob("*.ppm")):
         img = Image.open(ppm).convert("RGB")
+        if ppm.stem.startswith("anim_"):
+            anim.append(img)
+            continue
         img.save(out / f"{ppm.stem}.png", optimize=True)
         shots.append((ppm.stem, img))
+    if anim:  # a recorded session: the arcade running from scripted controller input
+        frames = [f.quantize(colors=255, method=Image.Quantize.MEDIANCUT) for f in anim]
+        frames[0].save(media / "hq_arcade_session.gif", save_all=True, append_images=frames[1:], duration=80,
+                       loop=0, optimize=True)
+        print(f"{len(anim)} frames -> {media / 'hq_arcade_session.gif'}")
     if not shots:
         sys.exit("no renders found")
     cols, pad, lab = 2, 24, 34

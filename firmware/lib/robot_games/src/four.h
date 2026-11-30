@@ -13,7 +13,7 @@ class Four {
   static constexpr int kCols = 7, kRows = 6;
   enum Disc : uint8_t { None = 0, Red = 1, Yellow = 2 };
 
-  void reset(Disc first = Red);  // keeps the scores
+  void reset(Disc first = Yellow);  // keeps the scores; player 1 (yellow) starts
   Disc at(int col, int row) const { return cell_[row][col]; }  // row 0 = bottom
   Disc turn() const { return turn_; }
   bool over() const { return winner_ != None || draw_; }
@@ -33,7 +33,7 @@ class Four {
   int bestMove(Difficulty d, Rng& rng);  // BMO's column (-1 if over)
 
   int winsRed = 0, winsYellow = 0, draws = 0;
-  Disc nextFirst = Red;
+  Disc nextFirst = Yellow;
 
  private:
   bool fourAt(int col, int row, bool record);

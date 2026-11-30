@@ -28,10 +28,12 @@ struct MenuItem {
   Color accent;  // the game's colour
   bool ready;    // false: shown as "Soon"
 };
-// The robot's games in menu order (ready = playable now; others are shown as "Soon").
-constexpr int kGameCount = 8;
+// The robot's games in menu order (games::GameId): page 1 = the first 8, page 2 = the last 6.
+// `ready` here is only the look; the arcade decides what is playable (games::gameInfo).
+constexpr int kGameCount = 14;
 extern const MenuItem kGames[kGameCount];
-void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected);
+void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected);       // page 1 (4 x 2)
+void drawGameMenuPage2(Canvas& c, const MenuItem* items, int count, int selected);  // page 2 (3 x 2)
 
 struct SetupView {
   const char* title;
@@ -40,6 +42,8 @@ struct SetupView {
   Color accent;
   int selected = 0;  // 0 play solo, 1 play with a friend, 2 BMO's level
   games::Difficulty level = games::Difficulty::Medium;
+  bool friendOption = true;  // "Play with friend" offered
+  bool levelOption = true;   // BMO's level offered (games against BMO)
 };
 void drawGameSetup(Canvas& c, const SetupView& v);
 

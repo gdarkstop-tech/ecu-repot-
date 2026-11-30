@@ -92,10 +92,13 @@ void fmtClock(uint32_t ms, char* out, size_t n) {
 
 // ==================================================================== menu
 const MenuItem kGames[kGameCount] = {
-    {"Chess", kIconChess, pal::gold, true},        {"XO", kIconXo, pal::purple, true},
-    {"Snake", kIconSnake, pal::green, true},       {"4 in a Row", kIconFour, pal::red, true},
-    {"Ping Pong", kIconPong, pal::neon, true},     {"Bricks", kIconBricks, pal::orange, false},
-    {"Memory", kIconMemory, rgb(0x7B5CF0), true},  {"Blocks", kIconBlocks, pal::cyan, false},
+    {"Chess", kIconChess, pal::gold, true},          {"XO", kIconXo, pal::purple, true},
+    {"Snake", kIconSnake, pal::green, true},         {"4 in a Row", kIconFour, pal::red, true},
+    {"Ping Pong", kIconPong, pal::neon, true},       {"Bricks", kIconBricks, pal::orange, true},
+    {"Simon Says", kIconSimon, rgb(0x8E5CF0), true}, {"Blocks", kIconBlocks, pal::cyan, true},
+    {"Rock Paper Scissors", kIconRps, rgb(0x22C7C0), true}, {"Reaction Time", kIconReaction, rgb(0x9B59F0), true},
+    {"Memory Game", kIconMemory, rgb(0xF5B820), true},      {"Checkers", kIconCheckers, rgb(0xFF8A3D), true},
+    {"Tank Battle", kIconTanks, rgb(0x3D9BFF), true},       {"Snake Battle", kIconSnakeDuel, rgb(0x8E5CF0), true},
 };
 
 void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected) {
@@ -137,8 +140,8 @@ void drawGameMenu(Canvas& c, const MenuItem* items, int count, int selected) {
     c.text(f, x + tw / 2, y + 101, it.title, it.ready ? rgb(0xFFFFFF) : pal::dim, Align::Center);
     c.strokeRoundRect(x, y, tw, th, 14, sel ? 3.0f : 1.5f, sel ? rgb(0xFFF3C4) : lighten(acc, 0.3f), sel ? 255 : 150);
   }
-  const Hint h[] = {{'D', "Navigate"}, {'A', "Play"}, {'B', "Back"}};
-  hintBar(c, h, 3);
+  const Hint h[] = {{'D', "Navigate"}, {'A', "Play"}, {'B', "Back"}, {'Y', "Stats"}, {'X', "Page 2"}};
+  hintBar(c, h, 5);
 }
 
 void drawGameSetup(Canvas& c, const SetupView& v) {
@@ -151,11 +154,19 @@ void drawGameSetup(Canvas& c, const SetupView& v) {
   c.text(kFontPlay, 126, 242, v.subtitle, pal::cyan, Align::Center);
   // choices
   const float bx = 252, bw = 212;
-  button(c, bx, 56, bw, 50, "Play solo", pal::cyan, v.selected == 0, v.selected == 0);
+  button(c, bx, 56, bw, 50, v.levelOption ? "Play vs BMO" : (v.friendOption ? "Play solo" : "Play"), pal::cyan,
+         v.selected == 0, v.selected == 0);
   personIcon(c, bx + 24, 81, 26, v.selected == 0 ? pal::ink : pal::text);
-  button(c, bx, 116, bw, 50, "Play with friend", pal::cyan, v.selected == 1, v.selected == 1);
-  personIcon(c, bx + 19, 141, 22, v.selected == 1 ? pal::ink : pal::text);
-  personIcon(c, bx + 31, 143, 22, v.selected == 1 ? pal::ink : pal::text);
+  if (v.friendOption) {
+    button(c, bx, 116, bw, 50, "Play with friend", pal::cyan, v.selected == 1, v.selected == 1);
+    personIcon(c, bx + 19, 141, 22, v.selected == 1 ? pal::ink : pal::text);
+    personIcon(c, bx + 31, 143, 22, v.selected == 1 ? pal::ink : pal::text);
+  }
+  if (!v.levelOption) {
+    const Hint h[] = {{'D', "Move"}, {'A', "Start"}, {'B', "Back"}};
+    hintBar(c, h, 3);
+    return;
+  }
   // BMO's level
   bool lvSel = v.selected == 2;
   if (lvSel) c.shadow(bx, 178, bw, 96, 16, 12, pal::cyan, 120);

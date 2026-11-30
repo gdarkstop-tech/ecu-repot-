@@ -339,6 +339,76 @@ void gameArt(Canvas& c, int icon, float cx, float cy, float k) {
                             lighten(cols[(int)q[2]], 0.25f), cols[(int)q[2]]);
       break;
     }
+    case kIconSimon: {  // four colour pads around a centre
+      const Color cols[4] = {rgb(0xFF4D4D), rgb(0x3DA9FF), rgb(0xFFD23F), rgb(0x45D46A)};
+      for (int q = 0; q < 4; q++) c.arc(cx, cy, 18 * k, 14 * k, q * 1.5708f + 0.12f, (q + 1) * 1.5708f - 0.12f, cols[q]);
+      c.fillCircle(cx, cy, 8 * k, rgb(0x1E2A4A));
+      c.fillCircle(cx, cy, 4 * k, rgb(0x3DDCF5));
+      break;
+    }
+    case kIconRps: {  // rock, paper, scissors
+      Color skin = rgb(0xFFE0C2), rock = rgb(0xA9B4C6);
+      c.fillCircle(cx - 24 * k, cy + 6 * k, 11 * k, rock);
+      for (int f = 0; f < 3; f++) c.fillRoundRect(cx - 34 * k + f * 6.5f * k, cy - 4 * k, 6 * k, 8 * k, 3 * k, lighten(rock, 0.15f));
+      c.fillRoundRect(cx - 9 * k, cy - 4 * k, 18 * k, 20 * k, 6 * k, skin);
+      for (int f = 0; f < 4; f++) c.fillRoundRect(cx - 9 * k + f * 4.6f * k, cy - 18 * k, 4 * k, 16 * k, 2 * k, skin);
+      c.fillRoundRect(cx + 15 * k, cy, 14 * k, 16 * k, 5 * k, skin);
+      c.line(cx + 19 * k, cy + 2 * k, cx + 15 * k, cy - 16 * k, 4 * k, skin);
+      c.line(cx + 25 * k, cy + 2 * k, cx + 31 * k, cy - 15 * k, 4 * k, skin);
+      break;
+    }
+    case kIconReaction: {  // stopwatch with a lightning bolt
+      for (int s = -1; s <= 1; s += 2) c.line(cx + s * 26 * k, cy - 4 * k, cx + s * 33 * k, cy - 8 * k, 3 * k, pal::yellow);
+      c.fillRoundRect(cx - 5 * k, cy - 27 * k, 10 * k, 6 * k, 2 * k, pal::red);
+      c.gradientCircle(cx, cy + 2 * k, 21 * k, rgb(0xFFE57E), rgb(0xF2B705));
+      c.fillCircle(cx, cy + 2 * k, 16 * k, rgb(0xFFF8E1));
+      c.fillTriangle(cx + 3 * k, cy - 11 * k, cx - 7 * k, cy + 4 * k, cx + 1 * k, cy + 4 * k, rgb(0xF29A2E));
+      c.fillTriangle(cx - 1 * k, cy, cx + 7 * k, cy, cx - 3 * k, cy + 15 * k, rgb(0xF29A2E));
+      break;
+    }
+    case kIconCheckers: {  // a tilted board corner with red and black pieces
+      for (int r = 0; r < 3; r++)
+        for (int f = 0; f < 5; f++)
+          c.fillRect(cx - 36 * k + f * 14.4f * k, cy - 12 * k + r * 12 * k, 14.4f * k, 12 * k, ((r + f) & 1) ? rgb(0x5A3A2A) : rgb(0xF3E3C3));
+      const float pcs[][3] = {{-22, -6, 0}, {7, 6, 1}, {-7, 18, 0}, {22, -6, 1}};
+      for (const auto& p : pcs) {
+        Color top = p[2] ? rgb(0x3A3F4A) : rgb(0xFF5A5A), bot = p[2] ? rgb(0x1A1D24) : rgb(0xC62828);
+        c.fillCircle(cx + p[0] * k, cy + p[1] * k + 3 * k, 7 * k, darken(bot, 0.3f));
+        c.gradientCircle(cx + p[0] * k, cy + p[1] * k, 7 * k, top, bot);
+      }
+      break;
+    }
+    case kIconTanks: {  // two tanks firing at each other
+      for (int side = -1; side <= 1; side += 2) {
+        float tx = cx + side * 20 * k;
+        Color body = side < 0 ? rgb(0x45C95A) : rgb(0xFF5A5A);
+        c.fillRoundRect(tx - 14 * k, cy + 6 * k, 28 * k, 9 * k, 4 * k, rgb(0x2A2F3A));
+        for (int w = 0; w < 4; w++) c.fillCircle(tx - 10 * k + w * 6.7f * k, cy + 10.5f * k, 2.4f * k, rgb(0x8A93A6));
+        c.gradientRoundRect(tx - 12 * k, cy - 2 * k, 24 * k, 10 * k, 3 * k, lighten(body, 0.2f), darken(body, 0.15f));
+        c.fillCircle(tx, cy - 3 * k, 6 * k, body);
+        c.line(tx, cy - 4 * k, tx - side * 15 * k, cy - 9 * k, 3 * k, darken(body, 0.25f));
+      }
+      c.fillCircle(cx, cy - 12 * k, 5 * k, rgb(0xFFF59D));
+      for (int s = 0; s < 6; s++) {
+        float a = s * 1.047f;
+        c.line(cx, cy - 12 * k, cx + 9 * k * cosf(a), cy - 12 * k + 9 * k * sinf(a), 2 * k, pal::yellow);
+      }
+      break;
+    }
+    case kIconSnakeDuel: {  // a green and a pink snake facing each other over an apple
+      const float body[5][2] = {{-38, 16}, {-28, 16}, {-18, 16}, {-18, 6}, {-18, -4}};  // tail -> neck
+      for (int side = -1; side <= 1; side += 2) {
+        Color col = side < 0 ? rgb(0x45E36A) : rgb(0xFF7AB6);
+        for (const auto& b : body) c.fillRoundRect(cx - side * b[0] * k - 5.5f * k, cy + b[1] * k - 5.5f * k, 11 * k, 11 * k, 3 * k, col);
+        float hx = cx + side * 18 * k, hy = cy - 15 * k;
+        c.fillRoundRect(hx - 7 * k, hy - 6 * k, 14 * k, 12 * k, 4 * k, lighten(col, 0.2f));
+        c.fillRoundRect(hx - 4 * k, hy - 3 * k, 2.4f * k, 5 * k, 1, rgb(0x102030));
+        c.fillRoundRect(hx + 1.6f * k, hy - 3 * k, 2.4f * k, 5 * k, 1, rgb(0x102030));
+      }
+      c.gradientCircle(cx, cy + 9 * k, 7 * k, rgb(0xFF7A7A), rgb(0xD32F2F));
+      c.fillCircle(cx + 3 * k, cy, 2.6f * k, rgb(0x66BB6A));
+      break;
+    }
   }
 }
 

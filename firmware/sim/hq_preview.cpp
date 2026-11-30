@@ -13,10 +13,12 @@
 #include <vector>
 
 #include "chess.h"
+#include "arcade.h"
 #include "four.h"
 #include "memory.h"
 #include "pong.h"
 #include "snake.h"
+#include "ui_arcade.h"
 #include "ui_games.h"
 #include "ui_pad.h"
 #include "xo.h"
@@ -217,5 +219,56 @@ int main(int argc, char** argv) {
   pv.rangeMm = 742;
   ui::drawPadScreen(c, pv);
   save("10_controller");
+  // ---- the arcade itself, driven by scripted controller input (what the robot runs)
+  static Arcade arc;
+  arc.begin(7);
+  auto pad = [](uint32_t pressed) {
+    PadIn p;
+    p.connected = true;
+    p.pressed = pressed;
+    p.held = pressed;
+    return p;
+  };
+  int animFrame = 0;
+  auto frame = [&](uint32_t btn, int frames, bool record) {
+    for (int i = 0; i < frames; i++) {
+      arc.update(40, pad(i == 0 ? btn : 0), PadIn());
+      if (record) {
+        ui::drawArcade(c, arc);
+        char name[32];
+        snprintf(name, sizeof(name), "anim_%03d", animFrame++);
+        save(name);
+      }
+    }
+  };
+  ui::drawArcade(c, arc);
+  save("20_arcade_menu_page1");
+  frame(kBtnX, 1, false);
+  frame(kBtnRight, 1, false);
+  ui::drawArcade(c, arc);
+  save("21_arcade_menu_page2");
+  frame(kBtnX, 1, false);
+  frame(kBtnY, 1, false);
+  ui::drawArcade(c, arc);
+  save("24_arcade_stats");
+  frame(kBtnB, 1, false);
+  // recorded session: walk the menu, open Snake, start, play a little
+  arc.begin(7);
+  frame(0, 4, true);
+  frame(kBtnRight, 4, true);
+  frame(kBtnRight, 4, true);
+  frame(kBtnA, 6, true);   // Snake setup
+  frame(kBtnA, 4, true);   // start
+  const uint32_t steer[] = {kBtnDown, kBtnRight, kBtnUp, kBtnRight, kBtnDown};
+  for (uint32_t s : steer) frame(s, 8, true);
+  frame(kBtnMenu, 6, true);  // pause menu
+  ui::drawArcade(c, arc);
+  save("23_arcade_pause");
+  frame(kBtnB, 2, false);
+  arc.begin(7);
+  frame(kBtnRight, 1, false);
+  frame(kBtnA, 1, false);
+  ui::drawArcade(c, arc);
+  save("22_arcade_setup_xo");
   return 0;
 }
