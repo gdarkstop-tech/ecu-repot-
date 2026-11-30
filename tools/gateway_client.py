@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
 import math
 import os
 import struct
@@ -74,6 +75,8 @@ def main() -> int:
             names = {"ar": ["fahad", "sultan", "abdullah", "lulwa", "noura", "aisha"],
                      "en": ["troy", "austin", "daniel", "hannah", "autumn", "diana"]}[args.voices]
             ok = 0
+            folder = pathlib.Path(args.out) if args.out else pathlib.Path(".")
+            folder.mkdir(parents=True, exist_ok=True)
             for name in names:
                 r = c.post(f"{base}/v1/diag/speech", headers={"Authorization": f"Bearer {args.token}"},
                            json={"lang": args.voices, "audio": True, "voice": name})
@@ -81,17 +84,19 @@ def main() -> int:
                 audio = b.get("audio")
                 if r.status_code == 200 and audio:
                     import base64
-                    with wave.open(f"voice_{name}.wav", "wb") as w:
+                    path = folder / f"voice_{name}.wav"
+                    with wave.open(str(path), "wb") as w:
                         w.setnchannels(1)
                         w.setsampwidth(2)
                         w.setframerate(audio["sample_rate"])
                         w.writeframes(base64.b64decode(audio["data"]))
                     ok += 1
-                    print(f"  voice_{name}.wav")
+                    used = (b.get("voices") or [{}])[0].get("model", "")
+                    print(f"  {path}  ({used}, {(b.get('voices') or [{}])[0].get('duration_ms', 0)} ms)")
                 else:
                     v0 = (b.get("voices") or [{}])[0]
                     print(f"  {name}: HTTP {r.status_code} {v0.get('error', b.get('error', ''))}")
-            print(f"{ok}/{len(names)} voices saved: listen, then on the robot: set voice <name>")
+            print(f"{ok}/{len(names)} voices saved: listen, then on the robot: voice set <name>")
             return 0 if ok else 1
         if args.speech_test:
             r = c.post(f"{base}/v1/diag/speech", headers={"Authorization": f"Bearer {args.token}"},
