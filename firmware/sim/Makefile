@@ -57,6 +57,18 @@ hq: $(BUILD)/hq_preview
 	./$(BUILD)/hq_preview $(BUILD)/hq
 	python3 render_hq.py $(BUILD)/hq ../../docs/media
 
+# The arcade on the 1.3" OLED (real U8g2 + arcade_oled.cpp + the game logic).
+ARC_SRC := $(wildcard ../lib/robot_games/src/*.cpp) ../lib/robot_ui/src/arcade_oled.cpp arcade_oled_preview.cpp
+
+$(BUILD)/arcade_oled: $(U8G2_OBJ) $(ARC_SRC) ../lib/robot_ui/src/arcade_oled.h
+	$(CXX) -O2 -std=gnu++17 -Wall -Wextra -I$(LIBDEPS)/U8g2/src -I$(U8G2) -I../lib/robot_games/src -I../lib/robot_ui/src \
+	    $(ARC_SRC) $(U8G2_OBJ) -o $@
+
+arcade-oled: $(BUILD)/arcade_oled
+	@mkdir -p $(BUILD)/arcade_oled_frames
+	./$(BUILD)/arcade_oled $(BUILD)/arcade_oled_frames
+	python3 render_oled_arcade.py $(BUILD)/arcade_oled_frames ../../docs/media
+
 # Approved-face table for test_face_model (run only after a face change is approved).
 golden: face_golden.cpp
 	@mkdir -p $(BUILD)
@@ -67,4 +79,4 @@ golden: face_golden.cpp
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all gallery hq clean
+.PHONY: all gallery hq arcade-oled clean
