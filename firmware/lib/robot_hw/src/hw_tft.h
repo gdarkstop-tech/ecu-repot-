@@ -23,6 +23,7 @@ class Ili9488 {
   static constexpr size_t kMaxTransfer = 64 * 1024;
 
   bool begin(const TftConfig& cfg);
+  void end();  // releases the device and the SPI bus (pins become free GPIOs again)
   bool setSpeed(uint32_t hz);  // re-attaches the device at the new clock
   uint32_t speed() const { return actualHz_; }
   void setRotation(uint8_t r);

@@ -73,6 +73,18 @@ bool Ili9488::begin(const TftConfig& cfg) {
   return true;
 }
 
+void Ili9488::end() {
+  if (dev_) {
+    waitDone();
+    spi_bus_remove_device(dev_);
+    dev_ = nullptr;
+  }
+  if (busReady_) {
+    spi_bus_free(SPI2_HOST);
+    busReady_ = false;
+  }
+}
+
 bool Ili9488::setSpeed(uint32_t hz) {
   if (!attach(hz)) return false;
   cfg_.hz = hz;

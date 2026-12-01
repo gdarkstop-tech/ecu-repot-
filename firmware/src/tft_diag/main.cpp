@@ -18,6 +18,8 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <driver/gpio.h>
+#include <esp_system.h>
 #include <new>
 
 #include "arcade.h"
@@ -28,11 +30,12 @@
 #include "gfx_canvas.h"
 #include "hw_display.h"
 #include "hw_tft.h"
+#include "ili9488_cmds.h"
 #include "ui_arcade.h"
 #include "ui_games.h"
 
 #ifndef TFT_DIAG_VERSION
-#define TFT_DIAG_VERSION "0.1.0-tftdiag"
+#define TFT_DIAG_VERSION "0.2.0-tftdiag"
 #endif
 
 using namespace robot;
@@ -44,10 +47,11 @@ using gfx::rgb;
 namespace {
 
 constexpr int kBandRows = 20;
-constexpr uint32_t kSpeeds[] = {20000000, 26666667, 40000000, 80000000};
+constexpr uint32_t kSpeeds[] = {10000000, 20000000, 26666667, 40000000, 80000000};
 constexpr int kSpeedCount = sizeof(kSpeeds) / sizeof(kSpeeds[0]);
 
 Ili9488 g_tft;
+TftConfig g_cfg;
 Button g_button;
 Preferences g_prefs;
 uint8_t* g_band[2] = {nullptr, nullptr};  // DMA-capable, internal RAM
@@ -71,6 +75,9 @@ bool g_benchDone = false;
 
 uint16_t W() { return g_tft.width(); }
 uint16_t H() { return g_tft.height(); }
+void slowProbe(const TftConfig& c);
+bool startDisplay();
+void reprobe();
 
 void json(const char* fmt, ...) {
   char line[256];
@@ -309,6 +316,7 @@ void saveSettings() {
   g_prefs.putUChar("rot", g_tft.config().rotation);
   g_prefs.putBool("bgr", g_tft.config().bgr);
   g_prefs.putBool("inv", g_tft.config().invert);
+  g_prefs.putUChar("cs", (uint8_t)g_tft.config().cs);
   g_prefs.end();
   json("{\"evt\":\"saved\",\"mhz\":%.2f,\"rotation\":%u,\"bgr\":%s,\"invert\":%s}", g_tft.config().hz / 1e6f,
        g_tft.config().rotation, g_tft.config().bgr ? "true" : "false", g_tft.config().invert ? "true" : "false");
@@ -316,7 +324,8 @@ void saveSettings() {
 
 void help() {
   Serial.println("tft_diag commands: n next, p previous, r rotation, b BGR/RGB, i inversion, s SPI clock, "
-                 "w save, m memory, h help. Robot button: short = next, long = previous.");
+                 "w save, m memory, x slow test again, c CS on GPIO47/GPIO10, h help. "
+                 "Robot button: short = next, long = previous.");
 }
 
 void handleKey(char k) {
@@ -351,10 +360,160 @@ void handleKey(char k) {
       break;
     }
     case 'w': saveSettings(); break;
+    case 'x': reprobe(); break;
+    case 'c': {  // move CS between GPIO47 and GPIO10 (move the wire first)
+      g_cfg = g_tft.config();
+      g_tft.end();
+      pinMode(g_cfg.cs, OUTPUT);
+      digitalWrite(g_cfg.cs, HIGH);
+      g_cfg.cs = g_cfg.cs == PIN_TFT_CS ? PIN_SD_CS : PIN_TFT_CS;
+      json("{\"evt\":\"cs\",\"pin\":%d,\"note\":\"move the display CS wire to this GPIO\"}", g_cfg.cs);
+      slowProbe(g_cfg);
+      startDisplay();
+      g_dirty = true;
+      break;
+    }
     case 'm': memoryReport(); break;
     case 'h': help(); break;
     default: break;
   }
+}
+
+// ---------------------------------------------------------------- white-screen diagnosis
+// A restart loop shows as a flickering white screen (every reset also resets the display).
+RTC_NOINIT_ATTR uint32_t g_bootMagic;
+RTC_NOINIT_ATTR uint32_t g_bootCount;
+
+const char* resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_EXT: return "reset_pin";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT: return "task_watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default: return "other";
+  }
+}
+
+// Slow bit-by-bit SPI on plain GPIOs: no SPI hardware, no DMA, no clock limits. If THIS paints
+// red / green / blue, the wiring and the panel are fine. With the display's SDO wired to GPIO13
+// it also reads the panel's own status registers back (proof that it understood the setup).
+namespace bb {
+int cs, dc, rst, mosi, sck, miso;
+inline void out(int pin, int v) { gpio_set_level((gpio_num_t)pin, v); }
+void begin(const TftConfig& c) {
+  cs = c.cs, dc = c.dc, rst = c.rst, mosi = c.mosi, sck = c.sck, miso = PIN_SPI_MISO;
+  for (int pin : {cs, dc, rst, mosi, sck}) pinMode(pin, OUTPUT);
+  out(cs, 1), out(sck, 0), out(dc, 1), out(rst, 1);
+  pinMode(miso, INPUT_PULLDOWN);  // nothing connected reads 0x00, not random bits
+}
+void byteOut(uint8_t b) {
+  for (int i = 7; i >= 0; i--) {
+    out(mosi, (b >> i) & 1);
+    out(sck, 1);
+    out(sck, 0);
+  }
+}
+uint32_t bitsIn(int n) {
+  uint32_t v = 0;
+  for (int i = 0; i < n; i++) {
+    out(sck, 1);
+    v = (v << 1) | (uint32_t)gpio_get_level((gpio_num_t)miso);
+    out(sck, 0);
+  }
+  return v;
+}
+void cmd(uint8_t c, const uint8_t* d = nullptr, int n = 0) {
+  out(cs, 0), out(dc, 0);
+  byteOut(c);
+  out(dc, 1);
+  for (int i = 0; i < n; i++) byteOut(d[i]);
+  out(cs, 1);
+}
+uint32_t read(uint8_t c, int bits, int dummyBits) {
+  out(cs, 0), out(dc, 0);
+  byteOut(c);
+  out(dc, 1);
+  if (dummyBits) bitsIn(dummyBits);
+  uint32_t v = bitsIn(bits);
+  out(cs, 1);
+  return v;
+}
+void fill(uint8_t r, uint8_t g, uint8_t b, uint16_t w, uint16_t h) {
+  uint8_t x[4], y[4];
+  tft::rangeBytes(0, w - 1, x);
+  tft::rangeBytes(0, h - 1, y);
+  cmd(tft::kCASET, x, 4);
+  cmd(tft::kPASET, y, 4);
+  out(cs, 0), out(dc, 0);
+  byteOut(tft::kRAMWR);
+  out(dc, 1);
+  for (uint32_t i = 0; i < (uint32_t)w * h; i++) byteOut(r), byteOut(g), byteOut(b);
+  out(cs, 1);
+}
+}  // namespace bb
+
+void slowProbe(const TftConfig& c) {
+  bb::begin(c);
+  bb::out(bb::rst, 0);
+  delay(20);
+  bb::out(bb::rst, 1);
+  delay(150);
+  uint32_t pmBefore = bb::read(0x0A, 8, 0);   // display power mode
+  uint32_t id = bb::read(0x04, 24, 1);        // display ID (one dummy clock first)
+  for (int i = 0; i < tft::kInitCount; i++) {
+    const tft::InitStep& s = tft::kInit[i];
+    bb::cmd(s.cmd, s.data, s.len);
+    if (s.delayMs) delay(s.delayMs);
+  }
+  uint8_t mad = tft::madctl(c.rotation, c.bgr);
+  bb::cmd(tft::kMADCTL, &mad, 1);
+  bb::cmd(c.invert ? tft::kINVON : tft::kINVOFF);
+  uint32_t pmAfter = bb::read(0x0A, 8, 0);    // 0x9C = booster on, awake, normal mode, display on
+  uint32_t colmod = bb::read(0x0C, 8, 0);     // 0x66 = 18-bit colour as configured
+  uint16_t w = tft::width(c.rotation), h = tft::height(c.rotation);
+  json("{\"evt\":\"slow_test\",\"step\":\"painting red, green, blue (about 2 s each)\"}");
+  const uint8_t cols[3][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
+  uint32_t fillMs = 0;
+  for (auto& col : cols) {
+    uint32_t t0 = millis();
+    bb::fill(col[0], col[1], col[2], w, h);
+    fillMs = millis() - t0;
+    delay(1200);
+  }
+  bool answers = pmAfter == 0x9C || colmod == 0x66 || colmod == 0x06;
+  bool silent = pmBefore == 0 && pmAfter == 0 && colmod == 0 && id == 0;
+  const char* verdict = answers ? "panel_answers: CS, DC, SCK, MOSI and SDO wiring is right and the setup was accepted"
+                        : silent ? "no_reply: SDO is not on GPIO13 (fine) - judge by the colours you saw"
+                                 : "unexpected_reply: check SDO and the touch pins (T_DO must not share the line)";
+  json("{\"evt\":\"slow_test\",\"cs\":%d,\"power_mode_before\":\"0x%02X\",\"power_mode_after\":\"0x%02X\","
+       "\"colmod\":\"0x%02X\",\"id\":\"0x%06X\",\"fill_ms\":%lu,\"verdict\":\"%s\"}",
+       c.cs, (unsigned)pmBefore, (unsigned)pmAfter, (unsigned)colmod, (unsigned)id, (unsigned long)fillMs, verdict);
+  json("{\"evt\":\"slow_test\",\"question\":\"Did the screen turn RED, then GREEN, then BLUE? If it stayed "
+       "white: check the wiring (SDI not T_DIN, SCK not T_CLK), CS, power; type c to try CS on GPIO10\"}");
+}
+
+bool startDisplay() {
+  uint32_t t0 = millis();
+  bool ok = g_tft.begin(g_cfg);
+  json("{\"evt\":\"tft\",\"ok\":%s,\"init_ms\":%lu,\"mhz\":%.2f,\"cs\":%d,\"rotation\":%u,\"bgr\":%s,"
+       "\"invert\":%s,\"size\":\"%ux%u\"}",
+       ok ? "true" : "false", (unsigned long)(millis() - t0), g_tft.speed() / 1e6f, g_cfg.cs, g_cfg.rotation,
+       g_cfg.bgr ? "true" : "false", g_cfg.invert ? "true" : "false", W(), H());
+  return ok;
+}
+
+// Runs the slow test again on free pins, then restarts the fast driver.
+void reprobe() {
+  g_cfg = g_tft.config();
+  g_tft.end();
+  slowProbe(g_cfg);
+  startDisplay();
+  g_dirty = true;
 }
 
 }  // namespace
@@ -381,19 +540,27 @@ void setup() {
   g_chess->play(games::chess::squareOf(4, 1), games::chess::squareOf(4, 3));
   g_chess->play(games::chess::squareOf(4, 6), games::chess::squareOf(4, 4));
 
-  TftConfig cfg;
-  cfg.cs = PIN_TFT_CS, cfg.dc = PIN_TFT_DC, cfg.rst = PIN_TFT_RST, cfg.mosi = PIN_TFT_MOSI, cfg.sck = PIN_TFT_SCK;
-  g_prefs.begin("tft", true);  // settings saved earlier with 'w' (defaults: 20 MHz, landscape, BGR)
-  cfg.hz = g_prefs.getUInt("hz", 20000000);
+  if (g_bootMagic != 0xB0071ADu) g_bootMagic = 0xB0071ADu, g_bootCount = 0;
+  g_bootCount++;
+  json("{\"evt\":\"boot_info\",\"reset\":\"%s\",\"boot_count\":%lu,\"hint\":\"%s\"}", resetReason(),
+       (unsigned long)g_bootCount,
+       esp_reset_reason() == ESP_RST_BROWNOUT ? "power dips: try another USB cable/port, or the display VCC on 5V"
+       : g_bootCount > 3 ? "restarting again and again: read the lines above each restart"
+                         : "ok");
+  TftConfig& cfg = g_cfg;
+  cfg.dc = PIN_TFT_DC, cfg.rst = PIN_TFT_RST, cfg.mosi = PIN_TFT_MOSI, cfg.sck = PIN_TFT_SCK;
+  g_prefs.begin("tft", true);  // settings saved earlier with 'w' (defaults: 10 MHz, landscape, BGR)
+  cfg.cs = g_prefs.getUChar("cs", PIN_TFT_CS);
+  if (cfg.cs != PIN_TFT_CS && cfg.cs != PIN_SD_CS) cfg.cs = PIN_TFT_CS;
+  cfg.hz = g_prefs.getUInt("hz", 10000000);  // safe first clock for jumper wires
   cfg.rotation = g_prefs.getUChar("rot", 1);
   cfg.bgr = g_prefs.getBool("bgr", true);
   cfg.invert = g_prefs.getBool("inv", false);
   g_prefs.end();
-  uint32_t t0 = millis();
-  bool ok = g_tft.begin(cfg);
-  json("{\"evt\":\"tft\",\"ok\":%s,\"init_ms\":%lu,\"mhz\":%.2f,\"rotation\":%u,\"bgr\":%s,\"invert\":%s,\"size\":\"%ux%u\"}",
-       ok ? "true" : "false", (unsigned long)(millis() - t0), g_tft.speed() / 1e6f, cfg.rotation,
-       cfg.bgr ? "true" : "false", cfg.invert ? "true" : "false", W(), H());
+  pinMode(PIN_SD_CS, OUTPUT);  // the spare chip select stays inactive too
+  digitalWrite(PIN_SD_CS, HIGH);
+  slowProbe(cfg);   // 1) slow GPIO test: colours + read-back
+  startDisplay();   // 2) the real driver (SPI hardware + DMA)
   memoryReport();
   help();
   enterTest(0);
