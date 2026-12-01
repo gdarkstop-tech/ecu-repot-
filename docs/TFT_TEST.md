@@ -61,8 +61,7 @@ you saw on each screen.
 ## The screen stays white (backlight on, no picture)
 
 White means the backlight works but the panel never received a valid setup. `tft_diag` 0.2.0
-narrows it down by itself. Use this firmware rather than an Arduino IDE sketch: it is built with the
-right N16R8 settings (16 MB flash, octal PSRAM); a sketch built for "4 MB" restarts in a loop.
+narrows it down by itself. On a PC without PlatformIO, use the Arduino IDE sketch below instead.
 
 1. **Restart loop?** The first monitor line is `{"evt":"boot_info","reset":...,"boot_count":...}`.
    - If `boot_count` keeps going up by itself, the board is restarting: that alone gives a flickering white screen.
@@ -76,3 +75,27 @@ right N16R8 settings (16 MB flash, octal PSRAM); a sketch built for "4 MB" resta
 5. **Read-back (optional).** Wire the display's **SDO** to **GPIO13** and type `x`.
    - The `slow_test` line then shows `power_mode_after` **0x9C** and `colmod` **0x66** when the panel understood the setup.
    - All zeros means SDO isn't connected; judge by the colours instead.
+
+## On another PC: Arduino IDE sketch
+
+[`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
+runs the same checks without PlatformIO and without extra libraries. It needs no PSRAM, so a wrong
+memory setting can't make it restart. Each round, the Serial Monitor (115200) says what the screen
+should show:
+
+1. **Step 1:** a slow test with plain pins. It shows red, green and blue, and reads the panel's reply if SDO is wired to GPIO13.
+2. **Step 2:** SPI hardware at 8 MHz. It shows red, green, blue, white, black, then 8 colour bars and a moving square.
+3. **Step 3:** a minimal setup for the ST7796 chip used on some other 3.5" boards. On an ILI9488 this step shows wrong colours, which is expected.
+
+Tools menu settings:
+
+| Setting | Value |
+|---|---|
+| Board | ESP32S3 Dev Module |
+| USB CDC On Boot | Disabled when using the board's COM/UART port |
+| Flash Size | 16MB |
+| PSRAM | OPI PSRAM |
+| Erase All Flash Before Sketch Upload | **Disabled**, which keeps Wi-Fi, token, voice and game stats |
+
+Uploading the sketch replaces the robot firmware. Upload the robot firmware again from the laptop
+afterwards.
