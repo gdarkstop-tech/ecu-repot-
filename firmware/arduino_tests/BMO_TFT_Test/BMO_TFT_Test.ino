@@ -1,4 +1,4 @@
-// BMO screen test 1.0 - 3.5" ILI9488 480 x 320 SPI screen on an ESP32-S3 (N16R8).
+// BMO screen test 1.1 - 3.5" ILI9488 480 x 320 SPI screen on an ESP32-S3 (N16R8).
 // For the Arduino IDE. No extra libraries are needed.
 //
 // It repeats 3 steps forever (about 30 s per round). Open the Serial Monitor at 115200 baud:
@@ -11,13 +11,19 @@
 //   STEP 3  setup for the other common 3.5" chip (ST7796, 16-bit colour). On an ILI9488 screen
 //           this step shows wrong or striped colours - that is normal.
 //
+// Messages go to both USB sockets of the board when Tools > USB CDC On Boot is "Enabled" (the
+// native "USB" socket and the "COM"/"UART" socket); with "Disabled" only the COM/UART socket.
+// The board's small RGB light (GPIO48, if the board has one) copies the colour the screen should show.
+//
 // Safety: the motor driver inputs, the servo and the speaker amplifier stay OFF (pins held LOW).
 
 #include <Arduino.h>
 #include <SPI.h>
 #include <driver/gpio.h>
+#include <esp_arduino_version.h>
 #include <esp_attr.h>
 #include <esp_system.h>
+#include <stdarg.h>
 
 // ---- wiring: screen pin -> ESP32-S3 GPIO ----
 #define TFT_CS 47    // CS
@@ -83,6 +89,31 @@ bool g_fast = false;      // false: software pins (step 1); true: SPI hardware (
 int g_bytesPerPixel = 3;  // 3 for ILI9488 (18-bit), 2 for ST7796 (16-bit)
 uint32_t g_round = 0;
 uint8_t g_buf[kScreenW * 3 * 4];  // 4 rows of pixels
+
+// ---------------------------------------------------------------- messages and board light
+
+// Prints one message on every serial port the board has open.
+void say(const char* fmt, ...) {
+  char line[256];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  Serial.print(line);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial0.print(line);  // Serial is the native USB socket here; Serial0 is the COM/UART socket
+#endif
+}
+
+void boardLight(uint8_t r, uint8_t g, uint8_t b) {
+#ifdef RGB_BUILTIN
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  rgbLedWrite(RGB_BUILTIN, r / 6, g / 6, b / 6);
+#else
+  neopixelWrite(RGB_BUILTIN, r / 6, g / 6, b / 6);
+#endif
+#endif
+}
 
 // ---------------------------------------------------------------- low level
 
@@ -209,16 +240,18 @@ void fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
 
 void showColour(const char* name, uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs) {
   uint32_t t0 = millis();
+  boardLight(r, g, b);
   fillRect(0, 0, kScreenW, kScreenH, r, g, b);
-  Serial.printf("    %-6s <- the screen should be %s now (painted in %lu ms)\n", name, name,
+  say("    %-6s <- the screen should be %s now (painted in %lu ms)\n", name, name,
                 (unsigned long)(millis() - t0));
   delay(holdMs);
 }
 
 void colourBars(uint32_t holdMs) {
   const int bw = kScreenW / 8;
+  boardLight(255, 255, 255);
   for (int i = 0; i < 8; i++) fillRect(i * bw, 0, bw, kScreenH, kBars[i].r, kBars[i].g, kBars[i].b);
-  Serial.println("    8 bars, left to right: white, yellow, cyan, green, magenta, red, blue, black");
+  say("    8 bars, left to right: white, yellow, cyan, green, magenta, red, blue, black\n");
   delay(holdMs);
 }
 
@@ -226,6 +259,7 @@ void movingSquare(uint32_t ms) {
   const int size = 48;
   int x = 10, y = 10, dx = 7, dy = 5;
   uint32_t frames = 0, t0 = millis();
+  boardLight(255, 200, 0);
   fillRect(0, 0, kScreenW, kScreenH, 0, 0, 0);
   while (millis() - t0 < ms) {
     fillRect(x, y, size, size, 0, 0, 0);  // erase the old square
@@ -235,16 +269,16 @@ void movingSquare(uint32_t ms) {
     fillRect(x, y, size, size, 255, 200, 0);  // draw it in the new place
     frames++;
   }
-  Serial.printf("    a yellow square bounces on black (%lu moves in %lu ms)\n", (unsigned long)frames,
+  say("    a yellow square bounces on black (%lu moves in %lu ms)\n", (unsigned long)frames,
                 (unsigned long)(millis() - t0));
 }
 
 // ---------------------------------------------------------------- the three steps
 
 void step1Slow() {
-  Serial.println();
-  Serial.println("STEP 1 of 3 - slow test (software pins, no SPI hardware)");
-  Serial.println("    (the screen turns white for a moment at each reset - that is normal)");
+  say("\n");
+  say("STEP 1 of 3 - slow test (software pins, no SPI hardware)\n");
+  say("    (the screen turns white for a moment at each reset - that is normal)\n");
   useSoftwarePins();
   hardwareReset();
   uint32_t before = readReg(0x0A, 8, 0);  // power mode just after the reset (0x08 expected)
@@ -253,24 +287,24 @@ void step1Slow() {
   runSetup(kIli9488, sizeof(kIli9488) / sizeof(kIli9488[0]));
   uint32_t after = readReg(0x0A, 8, 0);   // 0x9C = awake, normal mode, display on
   uint32_t mode = readReg(0x0C, 8, 0);    // colour mode, 0x66 = 18-bit
-  Serial.printf("    screen reply: before=0x%02X after=0x%02X colour-mode=0x%02X id=0x%06X\n", (unsigned)before,
+  say("    screen reply: before=0x%02X after=0x%02X colour-mode=0x%02X id=0x%06X\n", (unsigned)before,
                 (unsigned)after, (unsigned)mode, (unsigned)id);
   if (after == 0x9C)
-    Serial.println("    REPLY OK: the screen says it is awake and on. CS, DC, SCK, SDI and SDO wires are right.");
+    say("    REPLY OK: the screen says it is awake and on. CS, DC, SCK, SDI and SDO wires are right.\n");
   else if (before == 0 && after == 0 && mode == 0 && id == 0)
-    Serial.println("    No reply on GPIO13. Normal if the screen's SDO pin is not wired - judge by the colours.");
+    say("    No reply on GPIO13. Normal if the screen's SDO pin is not wired - judge by the colours.\n");
   else if (after == 0xFF && mode == 0xFF)
-    Serial.println("    GPIO13 reads only 1s: check the SDO wire (it must not touch 3.3V or T_DO).");
+    say("    GPIO13 reads only 1s: check the SDO wire (it must not touch 3.3V or T_DO).\n");
   else
-    Serial.println("    Unexpected reply - copy these lines to Claude.");
+    say("    Unexpected reply - copy these lines to Claude.\n");
   showColour("RED", 255, 0, 0, 1500);
   showColour("GREEN", 0, 255, 0, 1500);
   showColour("BLUE", 0, 0, 255, 1500);
 }
 
 void step2Fast() {
-  Serial.println();
-  Serial.printf("STEP 2 of 3 - normal speed (SPI hardware, %lu MHz)\n", (unsigned long)(kFastHz / 1000000));
+  say("\n");
+  say("STEP 2 of 3 - normal speed (SPI hardware, %lu MHz)\n", (unsigned long)(kFastHz / 1000000));
   useSpiHardware();
   hardwareReset();
   g_bytesPerPixel = 3;
@@ -285,9 +319,9 @@ void step2Fast() {
 }
 
 void step3OtherChip() {
-  Serial.println();
-  Serial.println("STEP 3 of 3 - setup for the other 3.5\" chip (ST7796)");
-  Serial.println("    on an ILI9488 screen this step shows wrong or striped colours - that is normal");
+  say("\n");
+  say("STEP 3 of 3 - setup for the other 3.5\" chip (ST7796)\n");
+  say("    on an ILI9488 screen this step shows wrong or striped colours - that is normal\n");
   useSpiHardware();
   hardwareReset();
   g_bytesPerPixel = 2;
@@ -330,37 +364,42 @@ void setup() {
   pinOut(TFT_RST, 1);
 
   Serial.begin(115200);
-  delay(1500);  // time for the Serial Monitor to connect
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial0.begin(115200);
+#endif
+  boardLight(255, 255, 255);  // white flash: the sketch has started
+  delay(1500);                // time for the Serial Monitor to connect
+  boardLight(0, 0, 0);
 
   esp_reset_reason_t why = esp_reset_reason();
   if (g_bootMagic != 0xB0071ADu || why == ESP_RST_POWERON) g_bootMagic = 0xB0071ADu, g_bootCount = 0;
   g_bootCount++;
 
-  Serial.println();
-  Serial.println("==================== BMO screen test 1.0 ====================");
-  Serial.printf("start #%lu since power-on, reason: %s\n", (unsigned long)g_bootCount, resetText(why));
-  Serial.printf("chip: %s rev %d, CPU %lu MHz, PSRAM %lu KB (0 is fine for this test)\n", ESP.getChipModel(),
-                (int)ESP.getChipRevision(), (unsigned long)ESP.getCpuFreqMHz(),
-                (unsigned long)(ESP.getPsramSize() / 1024));
-  Serial.printf("pins: CS=%d RESET=%d DC=%d SDI=%d SCK=%d SDO=%d (optional), LED and VCC on power\n", TFT_CS,
-                TFT_RST, TFT_DC, TFT_MOSI, TFT_SCK, TFT_MISO);
+  say("\n");
+  say("==================== BMO screen test 1.1 ====================\n");
+  say("start #%lu since power-on, reason: %s\n", (unsigned long)g_bootCount, resetText(why));
+  say("chip: %s rev %d, CPU %lu MHz, PSRAM %lu KB (0 is fine for this test)\n", ESP.getChipModel(),
+      (int)ESP.getChipRevision(), (unsigned long)ESP.getCpuFreqMHz(),
+      (unsigned long)(ESP.getPsramSize() / 1024));
+  say("pins: CS=%d RESET=%d DC=%d SDI=%d SCK=%d SDO=%d (optional), LED and VCC on power\n", TFT_CS,
+      TFT_RST, TFT_DC, TFT_MOSI, TFT_SCK, TFT_MISO);
   if (why == ESP_RST_BROWNOUT)
-    Serial.println("!!! The board restarted because its power dipped. Try another USB port (back of the PC), "
-                   "a short cable, or move the screen's VCC wire from 3V3 to 5V.");
+    say("!!! The board restarted because its power dipped. Try another USB port (back of the PC), "
+        "a short cable, or move the screen's VCC wire from 3V3 to 5V.\n");
   if (g_bootCount > 2)
-    Serial.printf("!!! The board has restarted %lu times by itself. Copy these lines to Claude.\n",
-                  (unsigned long)g_bootCount);
+    say("!!! The board has restarted %lu times by itself. Copy these lines to Claude.\n",
+        (unsigned long)g_bootCount);
 }
 
 void loop() {
   g_round++;
-  Serial.println();
-  Serial.printf("==================== round %lu ====================\n", (unsigned long)g_round);
+  say("\n");
+  say("==================== round %lu ====================\n", (unsigned long)g_round);
   step1Slow();
   step2Fast();
   step3OtherChip();
-  Serial.println();
-  Serial.printf("---- round %lu done. Tell Claude what you saw in each step, for example:\n",
+  say("\n");
+  say("---- round %lu done. Tell Claude what you saw in each step, for example:\n",
                 (unsigned long)g_round);
-  Serial.println("---- \"step 1: red green blue, step 2: ok, step 3: stripes\". Starting again...");
+  say("---- \"step 1: red green blue, step 2: ok, step 3: stripes\". Starting again...\n");
 }
