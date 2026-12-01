@@ -4,7 +4,7 @@
 servo pins are held LOW and the amplifier stays off. Your Wi-Fi, token, voice and game stats are
 kept: uploading never touches the settings area, so do **not** use "Erase Flash".
 
-Wire the display as in [WIRING.md](WIRING.md) (section "3.5\" ILI9488 TFT").
+Wire the display as in [WIRING.md](WIRING.md) (section 3.5" ILI9488 TFT).
 
 ## Commands (Windows PowerShell, on Abdo's laptop)
 
