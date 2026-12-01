@@ -11,8 +11,8 @@ namespace board_check {
 constexpr int kPins[] = {PIN_I2C_SDA,   PIN_I2C_SCL,   PIN_MUTE_BUTTON, PIN_MIC_SCK,   PIN_MIC_WS,
                          PIN_MIC_SD,    PIN_AMP_BCLK,  PIN_AMP_LRC,     PIN_AMP_DIN,   PIN_AMP_SD,
                          PIN_MOTOR_IN1, PIN_MOTOR_IN2, PIN_MOTOR_IN3,   PIN_MOTOR_IN4, PIN_SERVO,
-                         PIN_SD_CS,     PIN_SD_MOSI,   PIN_SD_SCK,      PIN_SD_MISO,   PIN_TOF_XSHUT,
-                         PIN_CAM_UART_TX, PIN_CAM_UART_RX};
+                         PIN_SPI_MOSI,  PIN_SPI_SCK,   PIN_SPI_MISO,    PIN_SD_CS,     PIN_TOF_XSHUT,
+                         PIN_TFT_CS,    PIN_TFT_DC,    PIN_TFT_RST};
 constexpr int kCount = sizeof(kPins) / sizeof(kPins[0]);
 
 constexpr bool unique() {
@@ -36,6 +36,9 @@ constexpr bool noneReserved() {
 constexpr bool offSpi(int p) { return p < 9 || p > 14; }
 
 static_assert(unique(), "board_pins.h: two functions share one GPIO");
+// The TFT keeps the fast IO-MUX SPI pins, and its control pins stay off the SPI and I2C buses.
+static_assert(PIN_TFT_MOSI == 11 && PIN_TFT_SCK == 12, "board_pins.h: the TFT must use the FSPI IO-MUX pins");
+static_assert(PIN_TFT_CS != PIN_SD_CS, "board_pins.h: the TFT and the SD card need their own chip selects");
 static_assert(noneReserved(), "board_pins.h: a pin is reserved on the ESP32-S3 N16R8");
 static_assert(offSpi(PIN_MOTOR_IN1) && offSpi(PIN_MOTOR_IN2) && offSpi(PIN_MOTOR_IN3) && offSpi(PIN_MOTOR_IN4) &&
                   offSpi(PIN_SERVO),
@@ -46,10 +49,16 @@ static_assert(offSpi(PIN_MOTOR_IN1) && offSpi(PIN_MOTOR_IN2) && offSpi(PIN_MOTOR
 #ifdef ARDUINO
 #include <Arduino.h>
 inline void boardSafeOutputs() {
-  static const uint8_t kActuators[] = {PIN_MOTOR_IN1, PIN_MOTOR_IN2, PIN_MOTOR_IN3, PIN_MOTOR_IN4, PIN_SERVO};
-  for (uint8_t p : kActuators) {
+  // Motor driver inputs + servo LOW (no motion), and the amplifier OFF (MAX98357A SD LOW): many
+  // amp breakouts pull SD up, which would switch the amp on with undriven I2S pins during boot.
+  static const uint8_t kOffPins[] = {PIN_MOTOR_IN1, PIN_MOTOR_IN2, PIN_MOTOR_IN3, PIN_MOTOR_IN4, PIN_SERVO,
+                                     PIN_AMP_SD};
+  for (uint8_t p : kOffPins) {
     pinMode(p, OUTPUT);
     digitalWrite(p, LOW);
   }
+  // TFT deselected until its driver starts (no stray SPI bits reach it).
+  pinMode(PIN_TFT_CS, OUTPUT);
+  digitalWrite(PIN_TFT_CS, HIGH);
 }
 #endif

@@ -53,7 +53,7 @@ If `mic_test` reports `all_zero`, re-check the wiring; if the wiring is right, s
 | BCLK | **GPIO15** | |
 | LRC | **GPIO16** | |
 | DIN | **GPIO17** | |
-| SD | **GPIO18** | Firmware drives HIGH while playing, LOW otherwise (silences the amp, avoids hiss) |
+| SD | **GPIO18** | **Required** (without it the amp stays silent). Every firmware drives it LOW first thing at boot; the speaker driver sets it HIGH only after the I2S clock runs and silence is queued, and LOW again after a fade-out (no start-up buzz). Settle time: `set amp_settle <ms>` (default 40) |
 | GAIN | leave unconnected | 9 dB default; tie to GND for 12 dB if too quiet |
 | Speaker + / − | speaker terminals | 4 Ω, 3 W |
 
@@ -83,6 +83,23 @@ together with the firmware's echo guard (the mic is switched off while the robot
 Checks: the diag firmware reports `"stage":"tof","vl53l0x":true` (model id 0xEE); the robot
 firmware's `distance` console command shows `clear` / `obstacle` (below 15 cm, clear again above 18 cm).
 
+## 3.5" ILI9488 TFT, 480 × 320 SPI (assigned 2026-12-01 — test it with `tft_diag`, docs/TFT_TEST.md)
+
+| TFT module pin | ESP32-S3 pin | Notes |
+|---|---|---|
+| VCC | **3V3** (or 5V if the module has its own regulator — check the module) | |
+| GND | GND | |
+| CS | **GPIO47** | 3.3 V on the N16R8; on an "N16R8**V**" (1.8 V flash) module GPIO47 would be 1.8 V |
+| RESET | **GPIO1** | (was the planned camera UART; the camera will use Wi-Fi) |
+| DC / RS | **GPIO2** | |
+| SDI / MOSI | **GPIO11** | FSPI IO-MUX pin: fastest SPI path |
+| SCK | **GPIO12** | FSPI IO-MUX pin |
+| LED (backlight) | **3V3** | always on |
+| SDO / MISO | **not connected** | the display is write-only; GPIO13 stays for the MicroSD card |
+| T_* (touch) | not connected | no touch on this module |
+
+The OLED, microphone, amplifier, VL53L0X, button, motor and servo pins do not change.
+
 ## Planned (not used by the current firmware)
 
 Nothing here is driven by the firmware: motor outputs are **simulated** until an external motor
@@ -93,11 +110,10 @@ it runs from the laptop's USB.** Pin choice for motors/servo is still open — s
 
 | Module | Pins | Notes |
 |---|---|---|
-| MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | ESP32-S3 FSPI default pins (shared later with the ILI9488 TFT) |
+| MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | Shares MOSI/SCK with the TFT; own chip select |
 | MG90S servo | **GPIO21** (assigned) | Power from a separate 5 V supply, **not** the board; common GND; 10 kΩ pull-down recommended (GPIO21 floats at reset) |
 | DRV8833 motors | **IN1 39, IN2 40 (left), IN3 41, IN4 42 (right)** — assigned 2026-11-29 | **Required: 4.7 kΩ pull-down GPIO39→GND** (GPIO39 is the JTAG MTCK pin and has an internal pull-up from reset until the firmware runs — and while flashing — which would read HIGH on the DRV8833). 10 kΩ pull-downs on 40-42 recommended. Separate motor battery, common GND, ≥ 470 µF at VM, physical motor switch OFF while flashing |
-| 3.5" ILI9488 TFT (later) | CS 10, MOSI 11, SCK 12, DC 47, RST→EN, BL→3V3 (proposal) | MISO 13 only for the SD card |
-| AI-Thinker ESP32-CAM | Wi-Fi to the gateway; optional UART TX 1 / RX 2 | It is a separate computer with its own firmware |
+| AI-Thinker ESP32-CAM | Wi-Fi only (no wires to the S3) | It is a separate computer with its own firmware; GPIO1/2 now belong to the TFT |
 
 ## Pins you must not use on an N16R8
 

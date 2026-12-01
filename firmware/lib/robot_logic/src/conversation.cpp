@@ -170,6 +170,8 @@ void Conversation::tick(uint32_t now) {
       phase_ = Phase::Speaking;
       phaseSince_ = now;
       audioSeen_ = false;
+      spokeOk_ = false;
+      noVoice_ = reply_.hasAudio ? "" : "text_only";
       if (!reply_.hasAudio && showWithoutSpeech(now)) return;
       textHoldMs_ = 2500;  // subtitle-only reply: let it be read briefly
       robot_.requestState(RobotState::Speaking, now);
@@ -193,13 +195,16 @@ void Conversation::tick(uint32_t now) {
       bool audioFailed = reply_.hasAudio && audioSeen_ && !active && audio_.lastStreamFailed();
       if (audioFailed || audioNeverStarted) {
         // No speech for this answer (e.g. the voice service's free quota is used up).
-        emitTurnEvent(audioFailed ? "audio_failed" : "audio_missing");
+        noVoice_ = audioFailed ? "audio_failed" : "audio_missing";
+        const char* why = audio_.lastStreamError();
+        emitTurnEvent(noVoice_, audioFailed && why && *why ? why : nullptr);
         reply_.hasAudio = false;
         audioSeen_ = false;
         phaseSince_ = now;
         if (!showWithoutSpeech(now)) finishSpeaking(now);
         return;
       }
+      if (audioSeen_ && !active) spokeOk_ = reply_.hasAudio && !audio_.lastStreamFailed();
       if ((audioSeen_ && !active) || noAudioExpected) finishSpeaking(now);
       return;
     }
@@ -246,7 +251,10 @@ void Conversation::finishSpeaking(uint32_t now) {
   phaseSince_ = now;
   robot_.setMood(Expression::Idle);
   robot_.setMicActivity(false, 0);
-  emitTurnEvent("spoken");
+  // "spoken" only when the whole answer was actually played; otherwise say how it was answered.
+  if (spokeOk_) emitTurnEvent("spoken");
+  else emitTurnEvent("answered_without_voice", noVoice_[0] ? noVoice_ : "interrupted");
+  spokeOk_ = false;
 }
 
 void Conversation::rearm(uint32_t now) {

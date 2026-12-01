@@ -61,6 +61,7 @@ class IAudioOutput {
   // True when the last reply's speech could not be fetched at all (e.g. the voice service's
   // rate limit): the conversation then shows the answer as text instead.
   virtual bool lastStreamFailed() const { return false; }
+  virtual const char* lastStreamError() const { return ""; }  // "rate_limited", "partial", ...
 };
 
 struct ConversationConfig {
@@ -130,6 +131,8 @@ class Conversation {
   Phase phase_ = Phase::Waiting;
   uint32_t phaseSince_ = 0;
   bool audioSeen_ = false;
+  bool spokeOk_ = false;       // the whole answer was delivered and played
+  const char* noVoice_ = "";  // why the answer was shown without (complete) speech
   uint32_t textHoldMs_ = 2500;  // how long SPEAKING lasts when there is no reply audio
   GatewayReply reply_;
   OfflineFn offlineFn_ = nullptr;

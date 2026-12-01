@@ -393,6 +393,29 @@ void test_reply_mood_while_talking_then_held_for_emotion_ms() {
   TEST_ASSERT_EQUAL((int)Expression::Listening, (int)r.robot.view(r.t).expression);
 }
 
+// "spoken" is reported only when the whole answer was delivered; a failed stream says so.
+void test_spoken_only_after_complete_delivery() {
+  Rig r;
+  speakerReply(r, "Hello!", false);
+  r.audio.playing = true;
+  r.run(false, 5);
+  r.audio.playing = false;  // finished, no failure
+  r.run(false, 5);
+  TEST_ASSERT_TRUE(r.p.saw("\"stage\":\"spoken\""));
+  TEST_ASSERT_FALSE(r.p.saw("answered_without_voice"));
+
+  Rig f;
+  speakerReply(f, "Hello!", false);
+  f.audio.playing = true;
+  f.run(false, 5);
+  f.audio.playing = false;
+  f.audio.failed = true;  // the stream broke off after part of it played
+  f.run(false, 400);
+  TEST_ASSERT_TRUE(f.p.saw("audio_failed"));
+  TEST_ASSERT_FALSE(f.p.saw("\"stage\":\"spoken\""));
+  TEST_ASSERT_TRUE(f.p.saw("answered_without_voice"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_muted_robot_never_listens_or_submits);
@@ -413,5 +436,6 @@ int main() {
   RUN_TEST(test_failed_voice_worried_face_with_short_english_label);
   RUN_TEST(test_failed_voice_in_arabic_shows_only_the_face);
   RUN_TEST(test_reply_mood_while_talking_then_held_for_emotion_ms);
+  RUN_TEST(test_spoken_only_after_complete_delivery);
   return UNITY_END();
 }

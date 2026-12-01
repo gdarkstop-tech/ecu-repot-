@@ -419,18 +419,30 @@ void GatewayClient::execute() {
   }
   ah.collectHeaders(kResponseHeaders, 1);
   ah.addHeader("Authorization", auth);
+  uint32_t a0 = millis();
   int ac = ah.GET();
   if (ac != 200) {
     // 429 = the voice service's rate limit: the conversation shows the answer as text instead.
     log("warn", "gateway: audio http %d%s", ac, ac == 429 ? " (voice rate limit)" : "");
     ah.end();
-    spk_->endStream(false);
+    spk_->endStream(false, ac == 429 ? "rate_limited" : (ac > 0 ? "http_error" : "network"));
     return;
   }
   SpeakerSink speaker{spk_, &cancel_, 0};
-  if (!readBody(ah, toSpeaker, &speaker, cancel_)) log("warn", "gateway: audio stream ended early");
+  bool complete = readBody(ah, toSpeaker, &speaker, cancel_);
   ah.end();
-  spk_->endStream(speaker.written > 0 || cancel_);
+  // Success only when the WHOLE stream arrived; a stream that broke off is a failure even if part
+  // of it already played (the answer is then shown as text).
+  if (cancel_) {
+    spk_->endStream(true);  // stopped on purpose: the speaker was told to stop already
+  } else if (complete && speaker.written > 0) {
+    log("info", "gateway: audio %u bytes in %lu ms", (unsigned)speaker.written, (unsigned long)(millis() - a0));
+    spk_->endStream(true);
+  } else {
+    log("warn", "gateway: audio stream %s after %u bytes", complete ? "was empty" : "broke off",
+        (unsigned)speaker.written);
+    spk_->endStream(false, speaker.written ? "partial" : "network");
+  }
 }
 
 }  // namespace robot

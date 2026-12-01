@@ -9,6 +9,7 @@
 #include "chess.h"
 #include "gfx_assets.h"
 #include "gfx_canvas.h"
+#include "ili9488_cmds.h"
 #include "ui_games.h"
 #include "ui_pad.h"
 
@@ -118,6 +119,31 @@ void test_strip_rendering_equals_full_screen_for_every_screen() {
   assertStripsMatchFull([&](Canvas& c) { ui::drawGameMenu(c, ui::kGames, ui::kGameCount, 0); }, "menu");
 }
 
+void test_ili9488_orientation_window_and_init_sequence() {
+  TEST_ASSERT_EQUAL(480, tft::width(1));
+  TEST_ASSERT_EQUAL(320, tft::height(1));
+  TEST_ASSERT_EQUAL(320, tft::width(0));
+  TEST_ASSERT_EQUAL_HEX8(0x28, tft::madctl(1, true));   // landscape: row/column exchange + BGR
+  TEST_ASSERT_EQUAL_HEX8(0xE8, tft::madctl(3, true));   // landscape turned 180 degrees
+  TEST_ASSERT_EQUAL_HEX8(0x20, tft::madctl(1, false));  // RGB panels
+  uint8_t b[4];
+  tft::rangeBytes(0, 479, b);
+  TEST_ASSERT_EQUAL_HEX8(0x00, b[0]);
+  TEST_ASSERT_EQUAL_HEX8(0x00, b[1]);
+  TEST_ASSERT_EQUAL_HEX8(0x01, b[2]);
+  TEST_ASSERT_EQUAL_HEX8(0xDF, b[3]);
+  TEST_ASSERT_EQUAL(480u * 20 * 3, tft::pixelBytes(480, 20));
+  bool colmod18 = false, sleepOut = false, displayOn = false;
+  for (int i = 0; i < tft::kInitCount; i++) {
+    const tft::InitStep& s = tft::kInit[i];
+    TEST_ASSERT_TRUE(s.len <= sizeof(s.data));
+    if (s.cmd == tft::kCOLMOD) colmod18 = s.len == 1 && s.data[0] == 0x66;  // 18-bit: the SPI format
+    if (s.cmd == tft::kSLPOUT) sleepOut = s.delayMs >= 120;                 // datasheet: wait 120 ms
+    if (s.cmd == tft::kDISPON) displayOn = i == tft::kInitCount - 1;        // display on comes last
+  }
+  TEST_ASSERT_TRUE(colmod18 && sleepOut && displayOn);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_circle_area_matches_pi_r_squared);
@@ -125,5 +151,6 @@ int main() {
   RUN_TEST(test_blend_is_exact_at_both_ends_and_clipped);
   RUN_TEST(test_text_width_matches_drawn_advance);
   RUN_TEST(test_strip_rendering_equals_full_screen_for_every_screen);
+  RUN_TEST(test_ili9488_orientation_window_and_init_sequence);
   return UNITY_END();
 }

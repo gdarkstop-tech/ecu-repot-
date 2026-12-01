@@ -97,11 +97,18 @@ void MicInput::run() {
 }
 
 // ================================================================== speaker
-static constexpr size_t kSpeakerBuf = 256 * 1024;  // ~5.4 s at 24 kHz, in PSRAM
+// The whole answer fits in the buffer (gateway cap: a few spoken pieces, well under 30 s), so the
+// gateway connection is read at network speed and closes quickly instead of trickling at playback
+// speed for the length of the answer (a long-lived trickle is what the server cut, causing the
+// SSL -76 "receive failed" errors and broken-off speech).
+static constexpr size_t kSpeakerBuf = 1536 * 1024;  // ~32 s at 24 kHz, in PSRAM
+static constexpr int kDmaBufs = 8, kDmaLen = 256;    // DMA ring: 2048 frames (128 ms at 16 kHz)
 
 bool SpeakerOutput::begin() {
+  // The amplifier stays OFF (SD low) until clocks are stable and silence is queued.
   pinMode(PIN_AMP_SD, OUTPUT);
-  ampEnable(false);
+  digitalWrite(PIN_AMP_SD, LOW);
+  ampOn_ = false;
   i2s_config_t cfg = {};
   cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
   cfg.sample_rate = 16000;
@@ -109,10 +116,10 @@ bool SpeakerOutput::begin() {
   cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;  // mono duplicated to both slots
   cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   cfg.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-  cfg.dma_buf_count = 8;
-  cfg.dma_buf_len = 256;
+  cfg.dma_buf_count = kDmaBufs;
+  cfg.dma_buf_len = kDmaLen;
   cfg.use_apll = false;
-  cfg.tx_desc_auto_clear = true;  // underrun plays silence, not a buzzing repeat
+  cfg.tx_desc_auto_clear = true;  // an underrun plays silence, never a repeat of old samples
   if (i2s_driver_install(I2S_NUM_1, &cfg, 0, nullptr) != ESP_OK) return false;
   i2s_pin_config_t pins = {};
   pins.mck_io_num = I2S_PIN_NO_CHANGE;
@@ -121,12 +128,16 @@ bool SpeakerOutput::begin() {
   pins.data_out_num = PIN_AMP_DIN;
   pins.data_in_num = I2S_PIN_NO_CHANGE;
   if (i2s_set_pin(I2S_NUM_1, &pins) != ESP_OK) return false;
+  i2s_zero_dma_buffer(I2S_NUM_1);  // the clocks now run continuously with silence
+  rate_ = pendingRate_ = 16000;
+  clocksChangedAt_ = millis();
+  shaper_.setSampleRate(16000);
   sbStorage_ = (uint8_t*)heap_caps_malloc(kSpeakerBuf + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!sbStorage_) return false;
   sb_ = xStreamBufferCreateStatic(kSpeakerBuf, 1, sbStorage_, &sbStruct_);
   if (!sb_) return false;
   installed_ = true;
-  xTaskCreatePinnedToCore(taskFn, "spk", 4096, this, 6, nullptr, 0);
+  xTaskCreatePinnedToCore(taskFn, "spk", 6144, this, 6, nullptr, 0);
   return true;
 }
 
@@ -134,13 +145,16 @@ void SpeakerOutput::ampEnable(bool on) {
   if (on == ampOn_) return;
   ampOn_ = on;
   digitalWrite(PIN_AMP_SD, on ? HIGH : LOW);
-  if (on) delay(5);  // MAX98357A turn-on time
+  if (on) ampStarts_++;
 }
 
 bool SpeakerOutput::beginStream(uint32_t sampleRate) {
   if (!installed_) return false;
+  // A previous sound that was stopped must be fully flushed first: never play stale samples.
+  for (int i = 0; i < 50 && stopReq_; i++) vTaskDelay(pdMS_TO_TICKS(2));
   stopReq_ = false;
   streamFailed_ = false;
+  streamError_ = "";
   pendingRate_ = sampleRate;
   streaming_ = true;
   return true;
@@ -151,8 +165,9 @@ size_t SpeakerOutput::write(const uint8_t* data, size_t bytes, uint32_t timeoutM
   return xStreamBufferSend(sb_, data, bytes, pdMS_TO_TICKS(timeoutMs));
 }
 
-void SpeakerOutput::endStream(bool delivered) {
+void SpeakerOutput::endStream(bool delivered, const char* why) {
   streamFailed_ = !delivered;
+  streamError_ = delivered ? "" : (why && *why ? why : "failed");
   streaming_ = false;
 }
 
@@ -174,10 +189,7 @@ void SpeakerOutput::playTone(uint32_t hz, uint32_t ms) {
   while (n < total) {
     size_t k = 0;
     for (; k < 256 && n < total; k++, n++) {
-      float env = 1.0f;  // 10 ms fade in/out avoids clicks
-      if (n < 160) env = n / 160.0f;
-      if (total - n < 160) env = (total - n) / 160.0f;
-      chunk[k] = (int16_t)(12000.0f * env * sinf(phase));
+      chunk[k] = (int16_t)(12000.0f * sinf(phase));  // fades come from the output stage
       phase += step;
     }
     if (write((const uint8_t*)chunk, k * 2, 200) == 0) break;
@@ -187,30 +199,81 @@ void SpeakerOutput::playTone(uint32_t hz, uint32_t ms) {
 
 void SpeakerOutput::taskFn(void* self) { static_cast<SpeakerOutput*>(self)->run(); }
 
+void SpeakerOutput::writeFrames(const int16_t* stereo, size_t frames) {
+  size_t written = 0;
+  if (frames) i2s_write(I2S_NUM_1, stereo, frames * 4, &written, portMAX_DELAY);
+}
+
+void SpeakerOutput::writeSilence(uint32_t ms) {
+  static const int16_t zeros[2 * 128] = {0};
+  uint32_t frames = rate_ * ms / 1000;
+  while (frames) {
+    uint32_t k = frames > 128 ? 128 : frames;
+    writeFrames(zeros, k);
+    frames -= k;
+  }
+}
+
+// Amp off -> stable clock -> zeroed DMA -> amp on -> silence while it settles -> fade-in.
+void SpeakerOutput::startSound() {
+  shaper_.reset();
+  shaper_.setVolume(volume_);
+  if (!ampOn_) {
+    i2s_zero_dma_buffer(I2S_NUM_1);
+    uint32_t since = millis() - clocksChangedAt_;
+    if (since < kClockSettleMs) vTaskDelay(pdMS_TO_TICKS(kClockSettleMs - since));
+    ampEnable(true);
+    // The DMA ring is all zeros: the amp powers up on a valid clock with silent data.
+    if (settleMs_) vTaskDelay(pdMS_TO_TICKS(settleMs_));
+  }
+  shaper_.startFadeIn(kFadeInMs);
+  underrun_ = false;
+  playing_ = true;
+}
+
+// Fade to zero, push silence through the whole DMA ring, then (unless held) amp off.
+void SpeakerOutput::finishSound(bool quick) {
+  static int16_t tail[2 * 512];
+  size_t k = shaper_.fadeOutTail(tail, 512, quick ? kResumeFadeMs : kFadeOutMs);
+  writeFrames(tail, k);
+  uint32_t ringMs = (uint32_t)kDmaBufs * kDmaLen * 1000 / (rate_ ? rate_ : 16000);
+  writeSilence(ringMs + 10);  // the last real sample has left the DMA before the amp turns off
+  i2s_zero_dma_buffer(I2S_NUM_1);
+  if (!ampHold_) ampEnable(false);
+  playing_ = false;
+  level_ = 0;
+  underrun_ = false;
+}
+
 void SpeakerOutput::run() {
-  static uint8_t bytes[1024 + 1];
+  static uint8_t bytes[1024 + 2];
+  static int16_t mono[512];
   static int16_t stereo[1024];
   uint32_t lastAudio = 0;
   bool hasCarry = false;  // an odd byte left over from the previous read (keeps 16-bit alignment)
   uint8_t carry = 0;
   for (;;) {
     if (stopReq_) {
-      // Discard everything queued and silence the amp immediately.
+      if (playing_) finishSound(true);  // quick fade instead of a hard cut
       uint8_t sink[256];
       while (xStreamBufferReceive(sb_, sink, sizeof(sink), 0) > 0) {
       }
-      i2s_zero_dma_buffer(I2S_NUM_1);
-      ampEnable(false);
+      hasCarry = false;
+      if (!ampHold_) ampEnable(false);
       playing_ = false;
       level_ = 0;
-      hasCarry = false;
       if (!streaming_) stopReq_ = false;
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
     if (pendingRate_ != rate_ && !playing_) {
+      // Re-clock only while silent. The amp is switched off first so it never sees the change.
+      if (ampOn_ && !ampHold_) ampEnable(false);
       rate_ = pendingRate_;
       i2s_set_sample_rates(I2S_NUM_1, rate_);
+      i2s_zero_dma_buffer(I2S_NUM_1);
+      shaper_.setSampleRate(rate_);
+      clocksChangedAt_ = millis();
     }
     size_t have = 0;
     if (hasCarry) bytes[have++] = carry;
@@ -223,40 +286,30 @@ void SpeakerOutput::run() {
       hasCarry = false;
     }
     if (n == 0) {
-      if (playing_ && !streaming_ && millis() - lastAudio > 150) {
-        i2s_zero_dma_buffer(I2S_NUM_1);
-        ampEnable(false);
-        playing_ = false;
-        level_ = 0;
-      } else if (playing_ && streaming_) {
-        underruns_++;  // network slower than playback
+      if (playing_ && !streaming_ && xStreamBufferBytesAvailable(sb_) == 0 && millis() - lastAudio > 40) {
+        finishSound(false);  // the sound is over
+      } else if (playing_ && streaming_ && !underrun_ && millis() - lastAudio > 30) {
+        // The network is slower than playback: fade to silence now, fade back in on resume.
+        underruns_++;
+        underrun_ = true;
+        size_t k = shaper_.fadeOutTail(stereo, 512, kResumeFadeMs);
+        writeFrames(stereo, k);
       }
       continue;
     }
-    if (!playing_) {
-      ampEnable(true);
-      playing_ = true;
+    if (!playing_) startSound();
+    else if (underrun_) {
+      shaper_.startFadeIn(kResumeFadeMs);
+      underrun_ = false;
     }
     size_t samples = n / 2;
-    int32_t peak = 0;
-    float vol = volume_ / 100.0f;
-    vol *= vol;  // perceptual-ish volume curve
-    for (size_t i = 0; i < samples; i++) {
-      int16_t m;
-      memcpy(&m, bytes + 2 * i, 2);  // little-endian PCM, same as the ESP32
-      int32_t s = (int32_t)(m * vol);
-      if (s > 32767) s = 32767;
-      if (s < -32768) s = -32768;
-      int32_t a = s < 0 ? -s : s;
-      if (a > peak) peak = a;
-      stereo[2 * i] = (int16_t)s;
-      stereo[2 * i + 1] = (int16_t)s;
-    }
+    memcpy(mono, bytes, samples * 2);  // little-endian PCM, same as the ESP32
+    shaper_.setVolume(volume_);        // follows volume changes during playback
+    int32_t peak = shaper_.process(mono, samples, stereo);
     // Envelope for the OLED mouth: fast attack, slower release.
     uint8_t target = (uint8_t)(peak * 100 / 20000 > 100 ? 100 : peak * 100 / 20000);
     level_ = target > level_ ? target : (uint8_t)(level_ * 0.85f);
-    size_t written = 0;
-    i2s_write(I2S_NUM_1, stereo, samples * 4, &written, portMAX_DELAY);
+    writeFrames(stereo, samples);
     lastAudio = millis();
   }
 }

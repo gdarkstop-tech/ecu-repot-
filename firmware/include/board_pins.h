@@ -66,15 +66,33 @@
 #define PIN_MOTOR_BIN1 PIN_MOTOR_IN3
 #define PIN_MOTOR_BIN2 PIN_MOTOR_IN4
 
+// ---------------------------------------------------------------- SPI bus (FSPI IO-MUX pins)
+// Shared by the 3.5" TFT (now) and a MicroSD card (planned). GPIO11/12 are the FSPI IO-MUX pins:
+// the SPI clock can run at up to 80 MHz without the slower GPIO matrix.
+#define PIN_SPI_MOSI 11
+#define PIN_SPI_SCK 12
+#define PIN_SPI_MISO 13  // reserved for the MicroSD card; the TFT does not use MISO
+
+// ---------------------------------------------------------------- 3.5" ILI9488 TFT (assigned 2026-12-01)
+// 480 x 320, SPI write-only (18-bit colour over SPI), landscape, no touch. Backlight (LED) is wired
+// permanently to 3.3 V on the module. Proposed by the owner, checked against the datasheet:
+//   * GPIO47 is in the VDD_SPI power domain: 3.3 V on the N16R8 (3.3 V flash). On a 1.8 V-flash
+//     module ("N16R8V") it would be 1.8 V: check the module marking.
+//   * GPIO1 / GPIO2 were the planned camera UART; the ESP32-CAM will use Wi-Fi instead.
+//   * None of them is a strapping, flash/PSRAM, USB, UART0 or actuator pin.
+#define PIN_TFT_CS 47
+#define PIN_TFT_DC 2
+#define PIN_TFT_RST 1
+#define PIN_TFT_MOSI PIN_SPI_MOSI
+#define PIN_TFT_SCK PIN_SPI_SCK
+
 // ---------------------------------------------------------------- planned, not used yet
-// MicroSD (SPI, ESP32-S3 FSPI default pins); the 3.5" ILI9488 TFT will share this bus later.
+// MicroSD on the SPI bus above.
 #define PIN_SD_CS 10
-#define PIN_SD_MOSI 11
-#define PIN_SD_SCK 12
-#define PIN_SD_MISO 13
+#define PIN_SD_MOSI PIN_SPI_MOSI
+#define PIN_SD_SCK PIN_SPI_SCK
+#define PIN_SD_MISO PIN_SPI_MISO
 // VL53L0X shutdown line (not driven: the breakout keeps the sensor on)
 #define PIN_TOF_XSHUT 14
-// AI-Thinker ESP32-CAM: separate MCU, NOT implemented yet (docs/CAMERA_PLAN.md).
-// Planned: UART1 link, S3 GPIO1 (TX) -> CAM GPIO13, CAM GPIO14 -> S3 GPIO2 (RX); CAM has no Wi-Fi.
-#define PIN_CAM_UART_TX 1
-#define PIN_CAM_UART_RX 2
+// AI-Thinker ESP32-CAM: separate MCU, NOT implemented yet (docs/CAMERA_PLAN.md). It will talk to
+// the robot over Wi-Fi, so it needs no S3 pins (its old UART pins GPIO1/2 now belong to the TFT).

@@ -67,6 +67,7 @@ bool SettingsStore::load(Settings& s) {
   s.childAge = p.getUChar("age", s.childAge);
   s.volume = p.getUChar("volume", s.volume);
   s.micGain = p.getUChar("mic_gain", s.micGain);
+  s.ampSettleMs = p.getUShort("amp_ms", s.ampSettleMs);
   if (p.isKey("oled_drv")) p.getString("oled_drv", s.oledDriver, sizeof(s.oledDriver));
   if (p.isKey("mic_ch")) p.getString("mic_ch", s.micChannel, sizeof(s.micChannel));
   s.speaker = p.getBool("spk", s.speaker);
@@ -122,6 +123,9 @@ bool SettingsStore::set(Settings& s, const char* key, const char* v, char* err, 
   } else if (strcmp(key, "volume") == 0) {
     if (!parseInt(v, 0, 100, n)) ok = fail("volume_0_100");
     else { s.volume = (uint8_t)n; p.putUChar("volume", s.volume); }
+  } else if (strcmp(key, "amp_settle") == 0) {
+    if (!parseInt(v, 0, 300, n)) ok = fail("amp_settle_0_300_ms");
+    else { s.ampSettleMs = (uint16_t)n; p.putUShort("amp_ms", s.ampSettleMs); }
   } else if (strcmp(key, "mic_gain") == 0) {
     if (!parseInt(v, 1, 32, n)) ok = fail("mic_gain_1_32");
     else { s.micGain = (uint8_t)n; p.putUChar("mic_gain", s.micGain); }

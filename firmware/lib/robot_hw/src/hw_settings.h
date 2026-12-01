@@ -17,7 +17,8 @@ struct Settings {
   char deviceToken[129] = {0};
   char lang[5] = "auto";    // auto | en | ar
   uint8_t childAge = 6;     // 3..12, drives difficulty
-  uint8_t volume = 60;      // 0..100
+  uint8_t volume = 34;      // 0..100 (34 = clearest on the 4 ohm 3 W speaker, owner-tested)
+  uint16_t ampSettleMs = 40;  // silence after the amplifier turns on, before sound (0..300 ms)
   uint8_t micGain = 8;      // 1..32 linear gain on the INMP441 signal
   char oledDriver[8] = "sh1106";  // sh1106 | ssd1306
   char micChannel[6] = "left";    // left | right (depends on the INMP441 L/R pin)

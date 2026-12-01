@@ -130,6 +130,7 @@ void emitConfig() {
   doc["voice"] = g_settings.voice;
   doc["child_age"] = g_settings.childAge;
   doc["volume"] = g_settings.volume;
+  doc["amp_settle"] = g_settings.ampSettleMs;
   doc["mic_gain"] = g_settings.micGain;
   doc["oled_driver"] = g_settings.oledDriver;
   doc["mic_channel"] = g_settings.micChannel;
@@ -148,6 +149,7 @@ bool Platform::runCommand(const DebugCommand& c, char* err, size_t n) {
       if (strncmp(c.key, "wifi_", 5) == 0) g_wifi.reconfigure();
       if (strcmp(c.key, "device_token") == 0 || strcmp(c.key, "gateway_url") == 0) g_gw.clearAuthRejected();
       if (strcmp(c.key, "volume") == 0) g_spk.setVolume(g_settings.volume);
+      if (strcmp(c.key, "amp_settle") == 0) g_spk.setSettleMs(g_settings.ampSettleMs);
       if (strcmp(c.key, "mic_gain") == 0) g_mic.setGain(g_settings.micGain);
       if (strcmp(c.key, "child_age") == 0) g_offline.setAge(g_settings.childAge);
       if (strcmp(c.key, "screen") == 0) g_face.setLightScreen(g_settings.lightScreen);
@@ -393,6 +395,7 @@ void setup() {
   // answers are shown as scrolling text on the OLED.
   bool spkOk = true;
   if (g_settings.speaker) {
+    g_spk.setSettleMs(g_settings.ampSettleMs);
     spkOk = g_spk.begin();
     g_spk.setVolume(g_settings.volume);
   }

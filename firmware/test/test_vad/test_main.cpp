@@ -117,6 +117,106 @@ void test_utterance_buffer_includes_preroll_and_caps() {
   TEST_ASSERT_TRUE(b.overflowed());
 }
 
+// ---- noise rejection (voicing check + speech band)
+static Run feedFrames(Vad& v, int quiet, int n, void (*gen)(int16_t*, int), int tail) {
+  Run r;
+  int16_t f[N];
+  int idx = 0;
+  auto handle = [&](VadEvent e) {
+    if (e == VadEvent::SpeechStart) { r.starts++; if (r.firstStartFrame < 0) r.firstStartFrame = idx; }
+    if (e == VadEvent::SpeechEnd) { r.ends++; r.endFrame = idx; }
+    if (e == VadEvent::Discard) r.discards++;
+  };
+  for (int i = 0; i < quiet; i++, idx++) { makeNoise(f, 40); handle(v.processFrame(f, N)); }
+  for (int i = 0; i < n; i++, idx++) { gen(f, i); handle(v.processFrame(f, N)); }
+  for (int i = 0; i < tail; i++, idx++) { makeNoise(f, 40); handle(v.processFrame(f, N)); }
+  return r;
+}
+static void loudHiss(int16_t* f, int) { makeNoise(f, 6000); }  // fan / radio static / rustling
+static void rumble(int16_t* f, int i) {                          // 40 Hz bump / traffic rumble
+  for (size_t k = 0; k < N; k++) f[k] = (int16_t)(9000 * sin(2 * M_PI * 40 * ((i * N + k) / 16000.0)));
+}
+static void vowel(int16_t* f, int i) {  // a voice: 120 Hz pitch with harmonics, syllable rhythm
+  for (size_t k = 0; k < N; k++) {
+    double tt = (i * N + k) / 16000.0, s = 0;
+    for (int h = 1; h <= 8; h++) s += sin(2 * M_PI * 120 * h * tt) / h;
+    f[k] = (int16_t)(2500 * s * (0.55 + 0.45 * sin(2 * M_PI * 3 * tt)) + noise(60));
+  }
+}
+static int16_t g_dc = 0;
+static void vowelWithDc(int16_t* f, int i) {
+  vowel(f, i);
+  for (size_t k = 0; k < N; k++) f[k] = (int16_t)(f[k] / 2 + g_dc);
+}
+
+void test_loud_hiss_never_triggers_and_raises_the_floor() {
+  Vad v;
+  float before;
+  feed(v, 50, 0, 0);
+  before = v.noiseDb();
+  Run r = feedFrames(v, 0, 150, loudHiss, 0);  // 3 s of loud fan-like noise
+  TEST_ASSERT_EQUAL(0, r.starts);
+  TEST_ASSERT_TRUE(v.noiseDb() > before + 5.0f);  // the floor moved towards the noise
+}
+
+void test_rumble_is_removed_by_the_high_pass_filter() {
+  Vad v;
+  Run r = feedFrames(v, 50, 100, rumble, 20);
+  TEST_ASSERT_EQUAL(0, r.starts);
+}
+
+void test_a_real_voice_is_detected_and_accepted() {
+  Vad v;
+  Run r = feedFrames(v, 50, 60, vowel, 60);
+  TEST_ASSERT_EQUAL(1, r.starts);
+  TEST_ASSERT_EQUAL(1, r.ends);
+  TEST_ASSERT_TRUE(v.voicedMs() >= 200);
+}
+
+void test_voice_with_a_dc_offset_is_still_detected() {
+  g_dc = 1500;  // a microphone with a large DC offset
+  Vad v;
+  Run r = feedFrames(v, 50, 60, vowelWithDc, 60);
+  g_dc = 0;
+  TEST_ASSERT_EQUAL(1, r.starts);
+  TEST_ASSERT_EQUAL(1, r.ends);
+}
+
+void test_voicing_measure_separates_voice_from_noise() {
+  int16_t f[N];
+  float x[N];
+  vowel(f, 3);
+  for (size_t i = 0; i < N; i++) x[i] = f[i];
+  float vv = Vad::voicing(x, N, 16000);
+  makeNoise(f, 6000);
+  for (size_t i = 0; i < N; i++) x[i] = f[i];
+  float nv = Vad::voicing(x, N, 16000);
+  TEST_ASSERT_TRUE(vv > 0.6f);
+  TEST_ASSERT_TRUE(nv < 0.35f);
+}
+
+void test_sensitivity_scale_is_monotonic_and_5_is_the_default() {
+  VadConfig lo = vadConfigForSensitivity(1), mid = vadConfigForSensitivity(5), hi = vadConfigForSensitivity(10);
+  VadConfig def;
+  TEST_ASSERT_TRUE(lo.startMarginDb > mid.startMarginDb && mid.startMarginDb > hi.startMarginDb);
+  TEST_ASSERT_TRUE(lo.minSpeechMs > hi.minSpeechMs);
+  TEST_ASSERT_TRUE(lo.minSpeechDb > hi.minSpeechDb);
+  TEST_ASSERT_EQUAL_UINT32(def.minSpeechMs, mid.minSpeechMs);
+  TEST_ASSERT_FLOAT_WITHIN(0.3f, def.startMarginDb, mid.startMarginDb);
+  TEST_ASSERT_EQUAL_UINT32(vadConfigForSensitivity(0).minSpeechMs, lo.minSpeechMs);    // clamped
+  TEST_ASSERT_EQUAL_UINT32(vadConfigForSensitivity(42).minSpeechMs, hi.minSpeechMs);
+}
+
+void test_quiet_far_voice_needs_a_higher_sensitivity() {
+  // A soft voice ~-50 dBFS: ignored at sensitivity 1, heard at 10.
+  Vad strict(vadConfigForSensitivity(1)), keen(vadConfigForSensitivity(10));
+  Run a = feed(strict, 50, 60, 60, 160);
+  seed = 1;
+  Run b = feed(keen, 50, 60, 60, 160);
+  TEST_ASSERT_EQUAL(0, a.starts);
+  TEST_ASSERT_EQUAL(1, b.starts);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_silence_never_triggers);
@@ -126,5 +226,12 @@ int main() {
   RUN_TEST(test_endless_sound_is_cut_and_floor_rises);
   RUN_TEST(test_reset_speech_keeps_noise_floor);
   RUN_TEST(test_utterance_buffer_includes_preroll_and_caps);
+  RUN_TEST(test_loud_hiss_never_triggers_and_raises_the_floor);
+  RUN_TEST(test_rumble_is_removed_by_the_high_pass_filter);
+  RUN_TEST(test_a_real_voice_is_detected_and_accepted);
+  RUN_TEST(test_voice_with_a_dc_offset_is_still_detected);
+  RUN_TEST(test_voicing_measure_separates_voice_from_noise);
+  RUN_TEST(test_sensitivity_scale_is_monotonic_and_5_is_the_default);
+  RUN_TEST(test_quiet_far_voice_needs_a_higher_sensitivity);
   return UNITY_END();
 }
