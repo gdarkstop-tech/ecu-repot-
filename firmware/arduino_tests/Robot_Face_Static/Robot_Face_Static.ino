@@ -278,7 +278,7 @@ void setup() {
   Serial.printf("Robot face 1.0 - %s start-up, %d MHz, SPI mode 0\n", PANEL_ILI9481 ? "ILI9481" : "ILI9488",
                 SPI_HZ / 1000000);
 
-  SPI.begin(PIN_SCK, -1, PIN_MOSI, -1);  // SPI2 (FSPI); chip select driven by this sketch
+  SPI.begin(PIN_SCK, 13, PIN_MOSI, -1);  // SPI2 (FSPI). GPIO13 = MISO, unused. CS driven by this sketch
   SPI.beginTransaction(SPISettings(SPI_HZ, MSBFIRST, SPI_MODE0));
   panelStart();
   if (SHOW_WINDOW_CHECK) windowCheck();
