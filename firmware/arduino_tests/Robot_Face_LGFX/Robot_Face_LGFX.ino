@@ -1,14 +1,18 @@
-// Robot face 2.2 (LovyanGFX) - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
+// Robot face 3.0 (LovyanGFX + ILI9488) - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
-// What the tests showed about this screen (photo of version 2.1, compared with simulations):
-//   * it reads 3 bytes per pixel correctly, and full-screen colour fills work;
-//   * it does NOT obey the "drawing area" commands (0x2A / 0x2B): every write runs through the
-//     whole screen from its start corner, so small shapes turn into stripes;
-//   * with orientation byte 0x08 its rows are 480 pixels long (landscape), and its start corner
-//     is the bottom-right one as the screen is held in the photo.
-// So the face is sent as ONE full screen: 320 rows of 480 pixels, turned 180 degrees in
-// software, right after a fresh start-up. Nothing else is drawn before it except full screens.
+// What the driver + speed test showed (photo of test 1, ILI9488 driver at 1 MHz):
+//   * with the ILI9488 driver, small shapes land as real shapes in the right places
+//     (with the ILI9481 driver they turned into stripes);
+//   * in landscape rotation 1 the picture is turned 180 degrees on this screen -> rotation 3;
+//   * very long single transfers (a whole-screen fill) went wrong, short ones worked.
+// So this version uses the ILI9488 driver, rotation 3, no DMA, and sends everything in strips of
+// 10 rows (14 KB each). The face is the anti-aliased one computed row by row.
+//
+// Stages (screen + Serial Monitor at 115200):
+//   1. black, then 5 squares (3 s): WHITE top-left, YELLOW top-right, CYAN bottom-left,
+//      MAGENTA bottom-right, ORANGE centre - tells whether the orientation is right
+//   2. the face, drawn top to bottom in strips
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -17,17 +21,17 @@
 #include <math.h>
 
 // ---------------- settings ----------------
-#define ROTATION 1   // LovyanGFX rotation for the full-screen colour check
-#define TURN_180 1   // 1 = default (this screen starts bottom-right). Face upside down? set 0
-#define MIRROR 0     // 1 = face mirrored left/right (smile and eye shine on the wrong side)
+#define SPI_MHZ 1    // 1 MHz is what worked. Try 4 later: if the face is still clean, keep 4
+#define ROTATION 3   // 3 = turned 180 degrees from rotation 1 (the test showed 1 is upside down)
+#define MIRROR 0     // 1 = face mirrored left/right
 #define SWAP_RB 0    // 1 = red and blue swapped (pink cheeks look blue)
+#define STRIP_ROWS 10
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
-// ---------------- screen: LovyanGFX + ILI9481 on SPI2, 4 MHz, mode 0 ----------------
-// If your working colour-test sketch has a different LGFX class, paste it over this one.
+// ---------------- screen: LovyanGFX + ILI9488 on SPI2, mode 0, no DMA ----------------
 class LGFX : public lgfx::LGFX_Device {
-  lgfx::Panel_ILI9481 _panel;
+  lgfx::Panel_ILI9488 _panel;
   lgfx::Bus_SPI _bus;
 
  public:
@@ -36,15 +40,15 @@ class LGFX : public lgfx::LGFX_Device {
       auto cfg = _bus.config();
       cfg.spi_host = SPI2_HOST;
       cfg.spi_mode = 0;
-      cfg.freq_write = 4000000;
-      cfg.freq_read = 4000000;
+      cfg.freq_write = SPI_MHZ * 1000000;
+      cfg.freq_read = SPI_MHZ * 1000000;
       cfg.spi_3wire = false;
       cfg.use_lock = true;
-      cfg.dma_channel = SPI_DMA_CH_AUTO;
-      cfg.pin_sclk = 12;  // SCK
-      cfg.pin_mosi = 11;  // SDI / MOSI
-      cfg.pin_miso = -1;  // SDO not connected
-      cfg.pin_dc = 2;     // DC / RS
+      cfg.dma_channel = 0;  // no DMA: every byte goes out through the CPU, in short pieces
+      cfg.pin_sclk = 12;    // SCK
+      cfg.pin_mosi = 11;    // SDI / MOSI
+      cfg.pin_miso = -1;    // SDO not connected
+      cfg.pin_dc = 2;       // DC / RS
       _bus.config(cfg);
       _panel.setBus(&_bus);
     }
@@ -53,15 +57,10 @@ class LGFX : public lgfx::LGFX_Device {
       cfg.pin_cs = 47;
       cfg.pin_rst = 1;
       cfg.pin_busy = -1;
-      cfg.panel_width = 320;   // the panel's own (portrait) size; ROTATION 1 makes it 480 x 320
+      cfg.panel_width = 320;
       cfg.panel_height = 480;
       cfg.memory_width = 320;
       cfg.memory_height = 480;
-      cfg.offset_x = 0;
-      cfg.offset_y = 0;
-      cfg.offset_rotation = 0;
-      cfg.dummy_read_pixel = 8;
-      cfg.dummy_read_bits = 1;
       cfg.readable = false;
       cfg.invert = false;
       cfg.rgb_order = false;
@@ -180,44 +179,47 @@ void renderFaceRow(int row, uint8_t* out, bool turn180, bool mirror) {
 }
 // ===== end of face renderer =====
 
-// ---------------- stages ----------------
+// ---------------- drawing in strips ----------------
 
-static lgfx::rgb888_t g_row[kW];
+static lgfx::rgb888_t g_strip[kW * STRIP_ROWS];
 
-void colourStage() {
-  Serial.println("STAGE 1: full-screen colours (1.5 s each):");
-  const struct { const char* name; uint32_t c; } kColours[] = {
-      {"RED", TFT_RED}, {"GREEN", TFT_GREEN}, {"BLUE", TFT_BLUE}};
-  for (auto& k : kColours) {
-    tft.fillScreen(k.c);
-    Serial.printf("  %s <- the screen should be %s now\n", k.name, k.name);
-    delay(1500);
+static inline lgfx::rgb888_t px(uint8_t r, uint8_t g, uint8_t b) {
+  return SWAP_RB ? lgfx::rgb888_t(b, g, r) : lgfx::rgb888_t(r, g, b);
+}
+
+// Solid rectangle sent in strips of STRIP_ROWS rows.
+void stripRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
+  for (int i = 0; i < w * STRIP_ROWS; i++) g_strip[i] = px(r, g, b);
+  for (int yy = y; yy < y + h; yy += STRIP_ROWS) {
+    int rows = (y + h - yy) < STRIP_ROWS ? (y + h - yy) : STRIP_ROWS;
+    tft.pushImage(x, yy, w, rows, g_strip);
   }
 }
 
-// The face as one full screen: orientation 0x08 (480-pixel rows on this screen), then
-// 320 rows x 480 pixels x 3 bytes. The drawing-area commands are sent with full-screen
-// values, so the result is the same whether the screen obeys them or not.
+void squareCheck() {
+  Serial.println("STAGE 1 (3 s): black with 5 squares:");
+  Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
+  Serial.println("  If they are in the opposite corners, change ROTATION from 3 to 1.");
+  const int s = 64, m = 16;
+  stripRect(0, 0, kW, kH, 0, 0, 0);
+  stripRect(m, m, s, s, 255, 255, 255);
+  stripRect(kW - m - s, m, s, s, 255, 255, 0);
+  stripRect(m, kH - m - s, s, s, 0, 255, 255);
+  stripRect(kW - m - s, kH - m - s, s, s, 255, 0, 255);
+  stripRect((kW - s) / 2, (kH - s) / 2, s, s, 255, 160, 0);
+  delay(3000);
+}
+
 void drawFace() {
   uint32_t t0 = millis();
   static uint8_t raw[kW * 3];
-  tft.startWrite();
-  tft.writeCommand(0x36);
-  tft.writeData(0x08);
-  tft.writeCommand(0x2A);  // columns 0 .. 479
-  tft.writeData(0), tft.writeData(0), tft.writeData((kW - 1) >> 8), tft.writeData((kW - 1) & 0xFF);
-  tft.writeCommand(0x2B);  // rows 0 .. 319
-  tft.writeData(0), tft.writeData(0), tft.writeData((kH - 1) >> 8), tft.writeData((kH - 1) & 0xFF);
-  tft.writeCommand(0x2C);  // pixels follow
-  for (int row = 0; row < kH; row++) {
-    renderFaceRow(row, raw, TURN_180, MIRROR);
-    for (int i = 0; i < kW; i++) {
-      uint8_t r = raw[i * 3], g = raw[i * 3 + 1], b = raw[i * 3 + 2];
-      g_row[i] = SWAP_RB ? lgfx::rgb888_t(b, g, r) : lgfx::rgb888_t(r, g, b);
+  for (int y0 = 0; y0 < kH; y0 += STRIP_ROWS) {
+    for (int r = 0; r < STRIP_ROWS; r++) {
+      renderFaceRow(y0 + r, raw, false, MIRROR);
+      for (int i = 0; i < kW; i++) g_strip[r * kW + i] = px(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]);
     }
-    tft.writePixels(g_row, kW);
+    tft.pushImage(0, y0, kW, STRIP_ROWS, g_strip);
   }
-  tft.endWrite();
   Serial.printf("STAGE 2: face drawn in %lu ms.\n", (unsigned long)(millis() - t0));
 }
 
@@ -229,14 +231,11 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.println("Robot face 2.2 - LovyanGFX, ILI9481, SPI2, 4 MHz, mode 0, one full-screen face");
-
+  Serial.printf("Robot face 3.0 - LovyanGFX, ILI9488, SPI2, %d MHz, no DMA, rotation %d\n", SPI_MHZ, ROTATION);
   bool ok = tft.init();
   tft.setRotation(ROTATION);
-  Serial.printf("init: %s\n", ok ? "ok" : "FAILED");
-  colourStage();
-
-  tft.init();  // fresh start-up, so the face write begins exactly at the screen's start corner
+  Serial.printf("init: %s, size %d x %d\n", ok ? "ok" : "FAILED", (int)tft.width(), (int)tft.height());
+  squareCheck();
   drawFace();
   Serial.println("Done. The face stays on the screen.");
 }
