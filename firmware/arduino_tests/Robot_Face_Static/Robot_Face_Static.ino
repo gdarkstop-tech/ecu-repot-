@@ -1,3 +1,6 @@
+// NOTE (2026-12-07): on the real screen this no-library version showed only white, while
+// LovyanGFX + ILI9481 shows colours. Use ../Robot_Face_LGFX/Robot_Face_LGFX.ino instead.
+//
 // Robot face 1.0 - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. No extra libraries are needed (uses the built-in SPI library).
 //
