@@ -1,18 +1,14 @@
-// Robot face 2.1 (LovyanGFX) - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
+// Robot face 2.2 (LovyanGFX) - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
-// What we know about this screen (from the tests so far):
-//   * full-screen colour fills work (LovyanGFX + ILI9481 driver, SPI2, 4 MHz, mode 0);
-//   * small shapes and a landscape picture do not: squares became a line at the edge and the
-//     face came out scrambled. The screen seems to ignore the "drawing area" and/or the
-//     "landscape" command, and only full-screen fills look right.
-// So this version sends the face in the panel's own PORTRAIT layout (320 x 480, nothing to
-// exchange) as one full-screen write, and turns the picture to landscape in software.
-//
-// Three stages, each reported on the Serial Monitor (115200):
-//   1. full-screen RED, GREEN, BLUE  - the fills that already work
-//   2. CHECK: 5 small squares drawn in portrait layout - tells whether small areas work there
-//   3. the face (portrait layout, turned in software)
+// What the tests showed about this screen (photo of version 2.1, compared with simulations):
+//   * it reads 3 bytes per pixel correctly, and full-screen colour fills work;
+//   * it does NOT obey the "drawing area" commands (0x2A / 0x2B): every write runs through the
+//     whole screen from its start corner, so small shapes turn into stripes;
+//   * with orientation byte 0x08 its rows are 480 pixels long (landscape), and its start corner
+//     is the bottom-right one as the screen is held in the photo.
+// So the face is sent as ONE full screen: 320 rows of 480 pixels, turned 180 degrees in
+// software, right after a fresh start-up. Nothing else is drawn before it except full screens.
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -21,10 +17,10 @@
 #include <math.h>
 
 // ---------------- settings ----------------
-#define ROTATION 1           // 1 = landscape (as used before). The screen must report 480 x 320
-#define TURN_180 0           // 1 = the face is upside down (or sideways the wrong way): turn it
-#define MIRROR 0             // 1 = mirror left/right (done in software)
-#define SHOW_WINDOW_CHECK 1  // 1 = show the 5-square check for 5 s before the face
+#define ROTATION 1   // LovyanGFX rotation for the full-screen colour check
+#define TURN_180 1   // 1 = default (this screen starts bottom-right). Face upside down? set 0
+#define MIRROR 0     // 1 = face mirrored left/right (smile and eye shine on the wrong side)
+#define SWAP_RB 0    // 1 = red and blue swapped (pink cheeks look blue)
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -186,81 +182,43 @@ void renderFaceRow(int row, uint8_t* out, bool turn180, bool mirror) {
 
 // ---------------- stages ----------------
 
-const int kNativeW = 320, kNativeH = 480;  // the panel's own portrait size
 static lgfx::rgb888_t g_row[kW];
 
-static inline uint8_t to8(float v) { return (uint8_t)clampf(v + 0.5f, 0.f, 255.f); }
-
 void colourStage() {
-  Serial.println("STAGE 1: full-screen colours (1.2 s each):");
+  Serial.println("STAGE 1: full-screen colours (1.5 s each):");
   const struct { const char* name; uint32_t c; } kColours[] = {
       {"RED", TFT_RED}, {"GREEN", TFT_GREEN}, {"BLUE", TFT_BLUE}};
   for (auto& k : kColours) {
     tft.fillScreen(k.c);
     Serial.printf("  %s <- the screen should be %s now\n", k.name, k.name);
-    delay(1200);
+    delay(1500);
   }
 }
 
-// Portrait layout, no row/column exchange, BGR order (same colour order as stage 1), then the
-// drawing area and "memory write". Must be called between startWrite() and endWrite().
-void nativeArea(int x, int y, int w, int h) {
-  int x1 = x + w - 1, y1 = y + h - 1;
-  tft.writeCommand(0x36);
-  tft.writeData(0x08);
-  tft.writeCommand(0x2A);  // columns x .. x1
-  tft.writeData(x >> 8), tft.writeData(x & 0xFF), tft.writeData(x1 >> 8), tft.writeData(x1 & 0xFF);
-  tft.writeCommand(0x2B);  // rows y .. y1
-  tft.writeData(y >> 8), tft.writeData(y & 0xFF), tft.writeData(y1 >> 8), tft.writeData(y1 & 0xFF);
-  tft.writeCommand(0x2C);  // pixels follow
-}
-
-void nativeFill(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
-  for (int i = 0; i < kW; i++) g_row[i] = lgfx::rgb888_t(r, g, b);
-  nativeArea(x, y, w, h);
-  uint32_t left = (uint32_t)w * h;
-  while (left > 0) {
-    uint32_t n = left < (uint32_t)kW ? left : (uint32_t)kW;
-    tft.writePixels(g_row, n);
-    left -= n;
-  }
-}
-
-void squareCheck() {
-  Serial.println("STAGE 2 (5 s): on black you should see 5 separate squares:");
-  Serial.println("  one in each corner and one in the middle (colours may be in any corner).");
-  Serial.println("  Tell Claude: 5 squares, or lines/stripes at an edge?");
-  const int s = 64, m = 16;
-  tft.startWrite();
-  nativeFill(0, 0, kNativeW, kNativeH, 0, 0, 0);
-  nativeFill(m, m, s, s, 255, 0, 0);
-  nativeFill(kNativeW - m - s, m, s, s, 0, 255, 0);
-  nativeFill(m, kNativeH - m - s, s, s, 0, 0, 255);
-  nativeFill(kNativeW - m - s, kNativeH - m - s, s, s, 255, 255, 255);
-  nativeFill((kNativeW - s) / 2, (kNativeH - s) / 2, s, s, 255, 255, 0);
-  tft.endWrite();
-  delay(5000);
-}
-
-// The face, sent as 480 portrait rows of 320 pixels and turned to landscape in software.
+// The face as one full screen: orientation 0x08 (480-pixel rows on this screen), then
+// 320 rows x 480 pixels x 3 bytes. The drawing-area commands are sent with full-screen
+// values, so the result is the same whether the screen obeys them or not.
 void drawFace() {
   uint32_t t0 = millis();
+  static uint8_t raw[kW * 3];
   tft.startWrite();
-  nativeArea(0, 0, kNativeW, kNativeH);
-  for (int r = 0; r < kNativeH; r++) {
-    for (int c = 0; c < kNativeW; c++) {
-      int x, y;
-      if (!TURN_180) x = r, y = kH - 1 - c;
-      else x = kW - 1 - r, y = c;
-      if (MIRROR) x = kW - 1 - x;
-      Rgb p = facePixel(x + 0.5f, y + 0.5f);
-      g_row[c] = lgfx::rgb888_t(to8(p.r), to8(p.g), to8(p.b));
+  tft.writeCommand(0x36);
+  tft.writeData(0x08);
+  tft.writeCommand(0x2A);  // columns 0 .. 479
+  tft.writeData(0), tft.writeData(0), tft.writeData((kW - 1) >> 8), tft.writeData((kW - 1) & 0xFF);
+  tft.writeCommand(0x2B);  // rows 0 .. 319
+  tft.writeData(0), tft.writeData(0), tft.writeData((kH - 1) >> 8), tft.writeData((kH - 1) & 0xFF);
+  tft.writeCommand(0x2C);  // pixels follow
+  for (int row = 0; row < kH; row++) {
+    renderFaceRow(row, raw, TURN_180, MIRROR);
+    for (int i = 0; i < kW; i++) {
+      uint8_t r = raw[i * 3], g = raw[i * 3 + 1], b = raw[i * 3 + 2];
+      g_row[i] = SWAP_RB ? lgfx::rgb888_t(b, g, r) : lgfx::rgb888_t(r, g, b);
     }
-    tft.writePixels(g_row, kNativeW);
+    tft.writePixels(g_row, kW);
   }
   tft.endWrite();
-  Serial.printf("STAGE 3: face drawn in %lu ms (portrait layout, turned in software).\n",
-                (unsigned long)(millis() - t0));
+  Serial.printf("STAGE 2: face drawn in %lu ms.\n", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -271,17 +229,14 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.println("Robot face 2.1 - LovyanGFX, ILI9481, SPI2, 4 MHz, mode 0, face in portrait layout");
+  Serial.println("Robot face 2.2 - LovyanGFX, ILI9481, SPI2, 4 MHz, mode 0, one full-screen face");
 
   bool ok = tft.init();
   tft.setRotation(ROTATION);
-  Serial.printf("init: %s, size %d x %d (must be 480 x 320)\n", ok ? "ok" : "FAILED", (int)tft.width(),
-                (int)tft.height());
-  if (tft.width() != kW || tft.height() != kH)
-    Serial.println("!!! Size is not 480 x 320: change ROTATION (try 3) and upload again.");
-
+  Serial.printf("init: %s\n", ok ? "ok" : "FAILED");
   colourStage();
-  if (SHOW_WINDOW_CHECK) squareCheck();
+
+  tft.init();  // fresh start-up, so the face write begins exactly at the screen's start corner
   drawFace();
   Serial.println("Done. The face stays on the screen.");
 }
