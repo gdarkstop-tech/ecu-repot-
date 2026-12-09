@@ -1,29 +1,26 @@
-// Robot face 5.0 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
+// Robot face 5.1 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
-// What changed in 5.0, and why
-//   The screen's chip answered its ID as 548066 = ILI9488 (confirmed in every read-back run).
-//   The ILI9488 datasheet (V1.09, section 13.4, note 7) says: "wait 5 ms after releasing RESET
-//   before sending commands. The Sleep Out command also cannot be sent in 120 ms."
-//   LovyanGFX 1.3.1 waits only 64 ms after RESET and its ILI9488 list sends Sleep Out almost at
-//   once (confirmed in the library source). A Sleep Out sent too early can be ignored; the chip
-//   then stays asleep, and an ILI9488 that is asleep shows a plain WHITE screen while still
-//   accepting every command. That matches what we saw:
-//     * ILI9488 driver: usually white, once correct shapes (that run may have started cold);
-//     * ILI9481 driver: always showed colours - its list sends Sleep Out a SECOND time about
-//       190 ms after RESET, late enough for the chip to accept it.
-//   5.0 keeps the ILI9488 driver and the settings of the run that drew correct shapes (SPI2,
-//   1 MHz, mode 0, DMA), and only adds the datasheet timing:
-//     1. wait 150 ms after RESET before the first start-up command;
-//     2. after the start-up list, send Sleep Out + Display On once more (no effect if awake).
-//   It uses rotation 3, because rotation 1 drew the shapes upside down in that run.
-//   It never reads from the screen, so it works with or without the SDO wire.
+// 5.0 result (confirmed): the screen woke up, turned black and showed the 5 squares.
+//   The ILI9488 datasheet forbids Sleep Out within 120 ms of RESET; LovyanGFX 1.3.1 waits only
+//   64 ms. 5.0 added a 150 ms wait plus a second Sleep Out / Display On, and the white screen
+//   was gone. That fix stays.
+// 5.0 problem: the smooth face became one long green line in the middle.
+//   Everything that appeared (black, squares) was sent by LovyanGFX's fill routine, which feeds
+//   the SPI hardware directly from the processor. The face is a picture (pushImage); with DMA on,
+//   LovyanGFX sends pictures through the DMA engine instead. That was the only path that failed.
+// 5.1 changes ONE thing: DMA off (dma_channel = 0), so pictures go out the same way as the fills
+//   that worked. Everything else is the same as 5.0 (ILI9488, SPI2, 1 MHz, mode 0, rotation 3).
+//   It also brings back the simple face made only of filled shapes (circles, rounded boxes, an arc),
+//   which uses the fill path, so a face appears even if pictures still fail.
 //
 // What you should see (Serial Monitor at 115200 shows the same steps):
 //   0-1 s   white (normal while the screen starts)
-//   STAGE 1 black, then 5 squares for 5 s: WHITE top-left, YELLOW top-right, CYAN bottom-left,
+//   STAGE 1 black, then 5 squares for 3 s: WHITE top-left, YELLOW top-right, CYAN bottom-left,
 //           MAGENTA bottom-right, ORANGE centre
-//   STAGE 2 the face is drawn from top to bottom (about 4 s) and stays on the screen.
+//   STAGE 2 simple face from filled shapes, for 6 s: mint background, two dark eyes with white
+//           dots, pink cheeks, a dark smile
+//   STAGE 3 smooth face (a picture), drawn from top to bottom in about 4 s - it stays.
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -77,7 +74,7 @@ class LGFX : public lgfx::LGFX_Device {
       b.freq_read = SPI_MHZ * 1000000;
       b.spi_3wire = false;
       b.use_lock = true;
-      b.dma_channel = SPI_DMA_CH_AUTO;
+      b.dma_channel = 0;  // DMA OFF: pictures go out like the fills that worked (5.0 used DMA)
       b.pin_sclk = 12;  // SCK
       b.pin_mosi = 11;  // SDI / MOSI
       b.pin_miso = -1;  // not used: this sketch never reads from the screen
@@ -227,7 +224,7 @@ void rectF(int x, int y, int w, int h, uint32_t c) {
 }
 
 void stage1Squares() {
-  Serial.println("STAGE 1: black, then 5 squares (stays 5 s):");
+  Serial.println("STAGE 1: black, then 5 squares (stays 3 s):");
   Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
   const int s = 64, m = 16;
   uint32_t t0 = millis();
@@ -238,11 +235,30 @@ void stage1Squares() {
   rectF(kW - m - s, kH - m - s, s, s, col(255, 0, 255));
   rectF((kW - s) / 2, (kH - s) / 2, s, s, col(255, 160, 0));
   Serial.printf("  drawn in %lu ms\n", (unsigned long)(millis() - t0));
-  delay(5000);
+  delay(3000);
 }
 
-void stage2Face() {
-  Serial.println("STAGE 2: the face, drawn from top to bottom (about 4 s at 1 MHz)");
+// Simple face: only filled shapes, so it uses the same fill path as the squares.
+void stage2SimpleFace() {
+  Serial.println("STAGE 2: simple face from filled shapes (stays 6 s)");
+  uint32_t t0 = millis();
+  const int cx = kW / 2;
+  rectF(0, 0, kW, kH, col(120, 220, 180));  // mint background, in strips
+  const uint32_t ink = col(22, 32, 40), shine = col(255, 255, 255), cheek = col(255, 140, 160);
+  for (int side = -1; side <= 1; side += 2) {
+    int ex = cx + side * 92;
+    tft.fillRoundRect(ex - 32, 80, 64, 96, 32, ink);  // eye
+    tft.fillCircle(ex + 11, 104, 12, shine);          // big white dot
+    tft.fillCircle(ex - 12, 150, 6, shine);           // small white dot
+    tft.fillEllipse(cx + side * 150, 204, 34, 18, cheek);
+  }
+  tft.fillArc(cx, 176, 59, 73, 35, 145, ink);  // smile (angles: 0 = right, clockwise)
+  Serial.printf("  drawn in %lu ms\n", (unsigned long)(millis() - t0));
+  delay(6000);
+}
+
+void stage3SmoothFace() {
+  Serial.println("STAGE 3: smooth face (a picture), drawn from top to bottom (about 4 s at 1 MHz)");
   uint32_t t0 = millis();
   static uint8_t raw[kW * 3];
   static lgfx::rgb888_t strip[kW * STRIP_ROWS];
@@ -256,7 +272,7 @@ void stage2Face() {
     }
     tft.pushImage(0, y0, kW, STRIP_ROWS, strip);
   }
-  Serial.printf("  face drawn in %lu ms\n", (unsigned long)(millis() - t0));
+  Serial.printf("  smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -267,20 +283,20 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face 5.0 - ILI9488 with datasheet start-up timing, SPI2, %d MHz, rotation %d\n",
+  Serial.printf("Robot face 5.1 - ILI9488, start-up timing fix, DMA off, SPI2, %d MHz, rotation %d\n",
                 SPI_MHZ, ROTATION);
   uint32_t t0 = millis();
   bool ok = tft.init();
   tft.setRotation(ROTATION);
-  Serial.printf("init: %s in %lu ms (5.0 must take more than 600 ms), size %d x %d (must be 480 x 320)\n",
+  Serial.printf("init: %s in %lu ms (must be more than 600 ms), size %d x %d (must be 480 x 320)\n",
                 ok ? "ok" : "FAILED", (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
   stage1Squares();
-  stage2Face();
-  Serial.println("Done. The face stays on the screen.");
-  Serial.println("Tell Claude ONE of these, with a photo:");
-  Serial.println("  A) white the whole time");
-  Serial.println("  B) squares, then the face (upright? colours right?)");
-  Serial.println("  C) something else");
+  stage2SimpleFace();
+  stage3SmoothFace();
+  Serial.println("Done. The smooth face stays on the screen.");
+  Serial.println("Tell Claude, with a photo of the end:");
+  Serial.println("  1) Stage 2 simple face: did it appear? smile at the bottom (upright)?");
+  Serial.println("  2) Stage 3 smooth face: did it appear, or a line / stripes again?");
 }
 
 void loop() { delay(1000); }

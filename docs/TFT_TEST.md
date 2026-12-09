@@ -98,6 +98,17 @@ Found while testing the Arduino IDE sketches with LovyanGFX 1.3.1:
 The robot firmware's own driver (`lib/robot_hw/src/hw_tft.cpp`) already waits 150 ms after RESET,
 then sends a software reset and waits another 150 ms.
 
+**Result of 5.0:** the panel woke up and showed black and the 5 squares. Before this change, the
+ILI9488 driver had almost always given a white screen.
+
+The smooth face, sent as a picture, came out as one green line instead:
+
+- Everything that appeared was drawn with LovyanGFX fills, which feed the SPI registers from the
+  processor.
+- With DMA on, pictures go through the DMA engine instead.
+- 5.1 turns DMA off (`dma_channel = 0`) as the only change. It also draws a face from filled
+  shapes before the smooth face.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
