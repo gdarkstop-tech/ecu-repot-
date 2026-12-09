@@ -76,6 +76,28 @@ narrows it down by itself. On a PC without PlatformIO, use the Arduino IDE sketc
    - The `slow_test` line then shows `power_mode_after` **0x9C** and `colmod` **0x66** when the panel understood the setup.
    - All zeros means SDO isn't connected; judge by the colours instead.
 
+### LovyanGFX sketches: white because of start-up timing
+
+Found while testing the Arduino IDE sketches with LovyanGFX 1.3.1:
+
+- **Confirmed:** the panel answers its ID as `548066`, so it is an ILI9488.
+- **Confirmed:** the ILI9488 datasheet (V1.09, section 13.4, note 7) says the Sleep Out command
+  cannot be sent within **120 ms** of releasing RESET.
+- **Confirmed:** LovyanGFX 1.3.1 waits **64 ms** after RESET, and its ILI9488 start-up list sends
+  Sleep Out almost straight away.
+- **Likely cause, not yet confirmed on the hardware:** the early Sleep Out is ignored. The panel
+  stays asleep and shows white, although it still accepts commands.
+  - This fits with the ILI9481 driver always showing colours: it sends Sleep Out a second time,
+    about 190 ms after RESET.
+
+[`Robot_Face_LGFX`](../firmware/arduino_tests/Robot_Face_LGFX/Robot_Face_LGFX.ino) 5.0 therefore:
+
+1. waits 150 ms after RESET before the first start-up command;
+2. sends Sleep Out and Display On once more after the start-up list.
+
+The robot firmware's own driver (`lib/robot_hw/src/hw_tft.cpp`) already waits 150 ms after RESET,
+then sends a software reset and waits another 150 ms.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)

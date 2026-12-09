@@ -1,21 +1,29 @@
-// Robot face 4.0 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
+// Robot face 5.0 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
-// Evidence so far:
-//   * wiring: CS, RESET, DC, SDI and SCK all reach the screen at about 3.2 V (multimeter test);
-//   * ILI9481 driver: full-screen colours work, but small shapes turn into stripes;
-//   * ILI9488 driver at 1 MHz (driver + speed test, test 1): small shapes land as real shapes in
-//     the right places, but the whole picture is turned 180 degrees in rotation 1;
-//   * changing that setup (rotation 3, DMA off) gave a white screen.
-// So this sketch copies the test-1 setup exactly (ILI9488, SPI2, 1 MHz, mode 0, DMA on,
-// rotation 1) and turns the picture 180 degrees in software. Large areas are sent in strips of
-// 10 rows (never one huge fill).
+// What changed in 5.0, and why
+//   The screen's chip answered its ID as 548066 = ILI9488 (confirmed in every read-back run).
+//   The ILI9488 datasheet (V1.09, section 13.4, note 7) says: "wait 5 ms after releasing RESET
+//   before sending commands. The Sleep Out command also cannot be sent in 120 ms."
+//   LovyanGFX 1.3.1 waits only 64 ms after RESET and its ILI9488 list sends Sleep Out almost at
+//   once (confirmed in the library source). A Sleep Out sent too early can be ignored; the chip
+//   then stays asleep, and an ILI9488 that is asleep shows a plain WHITE screen while still
+//   accepting every command. That matches what we saw:
+//     * ILI9488 driver: usually white, once correct shapes (that run may have started cold);
+//     * ILI9481 driver: always showed colours - its list sends Sleep Out a SECOND time about
+//       190 ms after RESET, late enough for the chip to accept it.
+//   5.0 keeps the ILI9488 driver and the settings of the run that drew correct shapes (SPI2,
+//   1 MHz, mode 0, DMA), and only adds the datasheet timing:
+//     1. wait 150 ms after RESET before the first start-up command;
+//     2. after the start-up list, send Sleep Out + Display On once more (no effect if awake).
+//   It uses rotation 3, because rotation 1 drew the shapes upside down in that run.
+//   It never reads from the screen, so it works with or without the SDO wire.
 //
-// Stages (screen + Serial Monitor at 115200):
-//   1. black + 5 squares (4 s): WHITE top-left, YELLOW top-right, CYAN bottom-left,
-//      MAGENTA bottom-right, ORANGE centre
-//   2. a simple face from basic shapes (5 s)
-//   3. the smooth face (anti-aliased, computed pixel by pixel) - it stays on the screen
+// What you should see (Serial Monitor at 115200 shows the same steps):
+//   0-1 s   white (normal while the screen starts)
+//   STAGE 1 black, then 5 squares for 5 s: WHITE top-left, YELLOW top-right, CYAN bottom-left,
+//           MAGENTA bottom-right, ORANGE centre
+//   STAGE 2 the face is drawn from top to bottom (about 4 s) and stays on the screen.
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -24,18 +32,39 @@
 #include <math.h>
 
 // ---------------- settings ----------------
-#define SPI_MHZ 1      // the speed that drew correct shapes
-#define FLIP_180 1     // 1 = turn the picture 180 degrees in software (needed in the test)
-#define MIRROR 0       // 1 = mirror left/right
-#define SWAP_RB 0      // 1 = red and blue swapped (pink cheeks look blue)
-#define SMOOTH_FACE 1  // 1 = finish with the smooth face; 0 = keep the simple face from stage 2
-#define STRIP_ROWS 10
+#define SPI_MHZ 1         // the speed that drew correct shapes; raise it only after the face works
+#define ROTATION 3        // 3 = upright here (1 was upside down). Face upside down? change to 1.
+#define SWAP_RB 0         // 1 = red and blue swapped (pink cheeks look blue)
+#define STRIP_ROWS 10     // big areas are sent in strips of 10 rows
+#define START_WAIT_MS 150 // datasheet minimum before Sleep Out is 120 ms after RESET
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
-// ---------------- screen: same settings as the test that drew correct shapes ----------------
+// ---------------- ILI9488 with the datasheet's start-up timing ----------------
+// LovyanGFX's init() runs getInitCommands(0), (1), (2)... until one returns nullptr.
+// List 0 only waits, list 1 is LovyanGFX's own ILI9488 list (unchanged), list 2 wakes again.
+class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
+ protected:
+  const uint8_t* getInitCommands(uint8_t listno) const override {
+    static constexpr uint8_t waitFirst[] = {
+        CMD_NOP, 0 + CMD_INIT_DELAY, START_WAIT_MS,  // do nothing, then wait 150 ms
+        0xFF, 0xFF};
+    static constexpr uint8_t wakeAgain[] = {
+        CMD_SLPOUT, 0 + CMD_INIT_DELAY, 150,  // Sleep Out again (no effect if already awake)
+        CMD_DISPON, 0 + CMD_INIT_DELAY, 50,   // Display On again
+        0xFF, 0xFF};
+    switch (listno) {
+      case 0: return waitFirst;
+      case 1: return lgfx::Panel_ILI9488::getInitCommands(0);
+      case 2: return wakeAgain;
+      default: return nullptr;
+    }
+  }
+};
+
+// ---------------- screen: same bus settings as the test that drew correct shapes ----------------
 class LGFX : public lgfx::LGFX_Device {
-  lgfx::Panel_ILI9488 _panel;
+  Panel_ILI9488_Timed _panel;
   lgfx::Bus_SPI _bus;
 
  public:
@@ -51,7 +80,7 @@ class LGFX : public lgfx::LGFX_Device {
       b.dma_channel = SPI_DMA_CH_AUTO;
       b.pin_sclk = 12;  // SCK
       b.pin_mosi = 11;  // SDI / MOSI
-      b.pin_miso = -1;  // SDO not connected
+      b.pin_miso = -1;  // not used: this sketch never reads from the screen
       b.pin_dc = 2;     // DC / RS
       _bus.config(b);
       _panel.setBus(&_bus);
@@ -183,89 +212,43 @@ void renderFaceRow(int row, uint8_t* out, bool turn180, bool mirror) {
 }
 // ===== end of face renderer =====
 
-// ---------------- drawing helpers: 180-degree turn (and mirror) done in software ----------------
-
-const bool kFlipX = (FLIP_180 != 0) != (MIRROR != 0);
-const bool kFlipY = FLIP_180 != 0;
+// ---------------- stages ----------------
 
 uint32_t col(uint8_t r, uint8_t g, uint8_t b) {
   return SWAP_RB ? tft.color888(b, g, r) : tft.color888(r, g, b);
 }
 
-int tx(int x) { return kFlipX ? kW - 1 - x : x; }
-int ty(int y) { return kFlipY ? kH - 1 - y : y; }
-
 // Filled rectangle, sent in strips of STRIP_ROWS rows.
 void rectF(int x, int y, int w, int h, uint32_t c) {
-  if (kFlipX) x = kW - x - w;
-  if (kFlipY) y = kH - y - h;
   for (int yy = y; yy < y + h; yy += STRIP_ROWS) {
     int rows = (y + h - yy) < STRIP_ROWS ? (y + h - yy) : STRIP_ROWS;
     tft.fillRect(x, yy, w, rows, c);
   }
 }
 
-void roundRectF(int x, int y, int w, int h, int r, uint32_t c) {
-  if (kFlipX) x = kW - x - w;
-  if (kFlipY) y = kH - y - h;
-  tft.fillRoundRect(x, y, w, h, r, c);
-}
-
-void circleF(int x, int y, int r, uint32_t c) { tft.fillCircle(tx(x), ty(y), r, c); }
-void ellipseF(int x, int y, int rx, int ry, uint32_t c) { tft.fillEllipse(tx(x), ty(y), rx, ry, c); }
-
-// Arc: angles in degrees, 0 = right, growing clockwise (screen y points down).
-void arcF(int x, int y, int r0, int r1, float a0, float a1, uint32_t c) {
-  float b0 = a0, b1 = a1;
-  if (kFlipX) b0 = 180 - a1, b1 = 180 - a0;
-  if (kFlipY) {
-    float t0 = -b1, t1 = -b0;
-    b0 = t0, b1 = t1;
-  }
-  while (b0 < 0) b0 += 360, b1 += 360;
-  tft.fillArc(tx(x), ty(y), r0, r1, b0, b1, c);
-}
-
-// ---------------- stages ----------------
-
 void stage1Squares() {
-  Serial.println("STAGE 1 (4 s): black with 5 squares:");
+  Serial.println("STAGE 1: black, then 5 squares (stays 5 s):");
   Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
-  Serial.println("  Upside down (white bottom-right)? set FLIP_180 to 0.");
   const int s = 64, m = 16;
+  uint32_t t0 = millis();
   rectF(0, 0, kW, kH, col(0, 0, 0));
   rectF(m, m, s, s, col(255, 255, 255));
   rectF(kW - m - s, m, s, s, col(255, 255, 0));
   rectF(m, kH - m - s, s, s, col(0, 255, 255));
   rectF(kW - m - s, kH - m - s, s, s, col(255, 0, 255));
   rectF((kW - s) / 2, (kH - s) / 2, s, s, col(255, 160, 0));
-  delay(4000);
-}
-
-void stage2SimpleFace() {
-  Serial.println("STAGE 2 (5 s): simple face from basic shapes");
-  const int cx = kW / 2;
-  rectF(0, 0, kW, kH, col(120, 220, 180));  // mint background, in strips
-  const uint32_t ink = col(22, 32, 40), shine = col(255, 255, 255), cheek = col(255, 140, 160);
-  for (int side = -1; side <= 1; side += 2) {
-    int ex = cx + side * 92;
-    roundRectF(ex - 32, 80, 64, 96, 32, ink);  // eye
-    circleF(ex + 11, 104, 12, shine);          // big shine
-    circleF(ex - 12, 150, 6, shine);           // small shine
-    ellipseF(cx + side * 150, 204, 34, 18, cheek);
-  }
-  arcF(cx, 176, 59, 73, 35, 145, ink);  // smile
+  Serial.printf("  drawn in %lu ms\n", (unsigned long)(millis() - t0));
   delay(5000);
 }
 
-void stage3SmoothFace() {
-  Serial.println("STAGE 3: smooth face, sent in strips (about 4 s at 1 MHz)");
+void stage2Face() {
+  Serial.println("STAGE 2: the face, drawn from top to bottom (about 4 s at 1 MHz)");
   uint32_t t0 = millis();
   static uint8_t raw[kW * 3];
   static lgfx::rgb888_t strip[kW * STRIP_ROWS];
   for (int y0 = 0; y0 < kH; y0 += STRIP_ROWS) {
     for (int r = 0; r < STRIP_ROWS; r++) {
-      renderFaceRow(y0 + r, raw, FLIP_180, MIRROR);
+      renderFaceRow(y0 + r, raw, false, false);
       for (int i = 0; i < kW; i++) {
         uint8_t R = raw[i * 3], G = raw[i * 3 + 1], B = raw[i * 3 + 2];
         strip[r * kW + i] = SWAP_RB ? lgfx::rgb888_t(B, G, R) : lgfx::rgb888_t(R, G, B);
@@ -273,7 +256,7 @@ void stage3SmoothFace() {
     }
     tft.pushImage(0, y0, kW, STRIP_ROWS, strip);
   }
-  Serial.printf("  smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
+  Serial.printf("  face drawn in %lu ms\n", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -284,16 +267,20 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face 4.0 - LovyanGFX ILI9488, SPI2, %d MHz, DMA on, rotation 1, turned in software\n",
-                SPI_MHZ);
+  Serial.printf("Robot face 5.0 - ILI9488 with datasheet start-up timing, SPI2, %d MHz, rotation %d\n",
+                SPI_MHZ, ROTATION);
+  uint32_t t0 = millis();
   bool ok = tft.init();
-  tft.setRotation(1);
-  Serial.printf("init: %s, size %d x %d (must be 480 x 320)\n", ok ? "ok" : "FAILED", (int)tft.width(),
-                (int)tft.height());
+  tft.setRotation(ROTATION);
+  Serial.printf("init: %s in %lu ms (5.0 must take more than 600 ms), size %d x %d (must be 480 x 320)\n",
+                ok ? "ok" : "FAILED", (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
   stage1Squares();
-  stage2SimpleFace();
-  if (SMOOTH_FACE) stage3SmoothFace();
+  stage2Face();
   Serial.println("Done. The face stays on the screen.");
+  Serial.println("Tell Claude ONE of these, with a photo:");
+  Serial.println("  A) white the whole time");
+  Serial.println("  B) squares, then the face (upright? colours right?)");
+  Serial.println("  C) something else");
 }
 
 void loop() { delay(1000); }
