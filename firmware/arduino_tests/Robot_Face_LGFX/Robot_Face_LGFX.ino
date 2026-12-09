@@ -1,18 +1,21 @@
-// Robot face 3.0 (LovyanGFX + ILI9488) - one static, anti-aliased face on the 3.5" 480 x 320 SPI screen.
+// Robot face 4.0 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
-// What the driver + speed test showed (photo of test 1, ILI9488 driver at 1 MHz):
-//   * with the ILI9488 driver, small shapes land as real shapes in the right places
-//     (with the ILI9481 driver they turned into stripes);
-//   * in landscape rotation 1 the picture is turned 180 degrees on this screen -> rotation 3;
-//   * very long single transfers (a whole-screen fill) went wrong, short ones worked.
-// So this version uses the ILI9488 driver, rotation 3, no DMA, and sends everything in strips of
-// 10 rows (14 KB each). The face is the anti-aliased one computed row by row.
+// Evidence so far:
+//   * wiring: CS, RESET, DC, SDI and SCK all reach the screen at about 3.2 V (multimeter test);
+//   * ILI9481 driver: full-screen colours work, but small shapes turn into stripes;
+//   * ILI9488 driver at 1 MHz (driver + speed test, test 1): small shapes land as real shapes in
+//     the right places, but the whole picture is turned 180 degrees in rotation 1;
+//   * changing that setup (rotation 3, DMA off) gave a white screen.
+// So this sketch copies the test-1 setup exactly (ILI9488, SPI2, 1 MHz, mode 0, DMA on,
+// rotation 1) and turns the picture 180 degrees in software. Large areas are sent in strips of
+// 10 rows (never one huge fill).
 //
 // Stages (screen + Serial Monitor at 115200):
-//   1. black, then 5 squares (3 s): WHITE top-left, YELLOW top-right, CYAN bottom-left,
-//      MAGENTA bottom-right, ORANGE centre - tells whether the orientation is right
-//   2. the face, drawn top to bottom in strips
+//   1. black + 5 squares (4 s): WHITE top-left, YELLOW top-right, CYAN bottom-left,
+//      MAGENTA bottom-right, ORANGE centre
+//   2. a simple face from basic shapes (5 s)
+//   3. the smooth face (anti-aliased, computed pixel by pixel) - it stays on the screen
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -21,15 +24,16 @@
 #include <math.h>
 
 // ---------------- settings ----------------
-#define SPI_MHZ 1    // 1 MHz is what worked. Try 4 later: if the face is still clean, keep 4
-#define ROTATION 3   // 3 = turned 180 degrees from rotation 1 (the test showed 1 is upside down)
-#define MIRROR 0     // 1 = face mirrored left/right
-#define SWAP_RB 0    // 1 = red and blue swapped (pink cheeks look blue)
+#define SPI_MHZ 1      // the speed that drew correct shapes
+#define FLIP_180 1     // 1 = turn the picture 180 degrees in software (needed in the test)
+#define MIRROR 0       // 1 = mirror left/right
+#define SWAP_RB 0      // 1 = red and blue swapped (pink cheeks look blue)
+#define SMOOTH_FACE 1  // 1 = finish with the smooth face; 0 = keep the simple face from stage 2
 #define STRIP_ROWS 10
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
-// ---------------- screen: LovyanGFX + ILI9488 on SPI2, mode 0, no DMA ----------------
+// ---------------- screen: same settings as the test that drew correct shapes ----------------
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ILI9488 _panel;
   lgfx::Bus_SPI _bus;
@@ -37,36 +41,36 @@ class LGFX : public lgfx::LGFX_Device {
  public:
   LGFX() {
     {
-      auto cfg = _bus.config();
-      cfg.spi_host = SPI2_HOST;
-      cfg.spi_mode = 0;
-      cfg.freq_write = SPI_MHZ * 1000000;
-      cfg.freq_read = SPI_MHZ * 1000000;
-      cfg.spi_3wire = false;
-      cfg.use_lock = true;
-      cfg.dma_channel = 0;  // no DMA: every byte goes out through the CPU, in short pieces
-      cfg.pin_sclk = 12;    // SCK
-      cfg.pin_mosi = 11;    // SDI / MOSI
-      cfg.pin_miso = -1;    // SDO not connected
-      cfg.pin_dc = 2;       // DC / RS
-      _bus.config(cfg);
+      auto b = _bus.config();
+      b.spi_host = SPI2_HOST;
+      b.spi_mode = 0;
+      b.freq_write = SPI_MHZ * 1000000;
+      b.freq_read = SPI_MHZ * 1000000;
+      b.spi_3wire = false;
+      b.use_lock = true;
+      b.dma_channel = SPI_DMA_CH_AUTO;
+      b.pin_sclk = 12;  // SCK
+      b.pin_mosi = 11;  // SDI / MOSI
+      b.pin_miso = -1;  // SDO not connected
+      b.pin_dc = 2;     // DC / RS
+      _bus.config(b);
       _panel.setBus(&_bus);
     }
     {
-      auto cfg = _panel.config();
-      cfg.pin_cs = 47;
-      cfg.pin_rst = 1;
-      cfg.pin_busy = -1;
-      cfg.panel_width = 320;
-      cfg.panel_height = 480;
-      cfg.memory_width = 320;
-      cfg.memory_height = 480;
-      cfg.readable = false;
-      cfg.invert = false;
-      cfg.rgb_order = false;
-      cfg.dlen_16bit = false;
-      cfg.bus_shared = false;
-      _panel.config(cfg);
+      auto c = _panel.config();
+      c.pin_cs = 47;
+      c.pin_rst = 1;
+      c.pin_busy = -1;
+      c.panel_width = 320;
+      c.panel_height = 480;
+      c.memory_width = 320;
+      c.memory_height = 480;
+      c.readable = false;
+      c.invert = false;
+      c.rgb_order = false;
+      c.dlen_16bit = false;
+      c.bus_shared = false;
+      _panel.config(c);
     }
     setPanel(&_panel);
   }
@@ -179,48 +183,97 @@ void renderFaceRow(int row, uint8_t* out, bool turn180, bool mirror) {
 }
 // ===== end of face renderer =====
 
-// ---------------- drawing in strips ----------------
+// ---------------- drawing helpers: 180-degree turn (and mirror) done in software ----------------
 
-static lgfx::rgb888_t g_strip[kW * STRIP_ROWS];
+const bool kFlipX = (FLIP_180 != 0) != (MIRROR != 0);
+const bool kFlipY = FLIP_180 != 0;
 
-static inline lgfx::rgb888_t px(uint8_t r, uint8_t g, uint8_t b) {
-  return SWAP_RB ? lgfx::rgb888_t(b, g, r) : lgfx::rgb888_t(r, g, b);
+uint32_t col(uint8_t r, uint8_t g, uint8_t b) {
+  return SWAP_RB ? tft.color888(b, g, r) : tft.color888(r, g, b);
 }
 
-// Solid rectangle sent in strips of STRIP_ROWS rows.
-void stripRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
-  for (int i = 0; i < w * STRIP_ROWS; i++) g_strip[i] = px(r, g, b);
+int tx(int x) { return kFlipX ? kW - 1 - x : x; }
+int ty(int y) { return kFlipY ? kH - 1 - y : y; }
+
+// Filled rectangle, sent in strips of STRIP_ROWS rows.
+void rectF(int x, int y, int w, int h, uint32_t c) {
+  if (kFlipX) x = kW - x - w;
+  if (kFlipY) y = kH - y - h;
   for (int yy = y; yy < y + h; yy += STRIP_ROWS) {
     int rows = (y + h - yy) < STRIP_ROWS ? (y + h - yy) : STRIP_ROWS;
-    tft.pushImage(x, yy, w, rows, g_strip);
+    tft.fillRect(x, yy, w, rows, c);
   }
 }
 
-void squareCheck() {
-  Serial.println("STAGE 1 (3 s): black with 5 squares:");
-  Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
-  Serial.println("  If they are in the opposite corners, change ROTATION from 3 to 1.");
-  const int s = 64, m = 16;
-  stripRect(0, 0, kW, kH, 0, 0, 0);
-  stripRect(m, m, s, s, 255, 255, 255);
-  stripRect(kW - m - s, m, s, s, 255, 255, 0);
-  stripRect(m, kH - m - s, s, s, 0, 255, 255);
-  stripRect(kW - m - s, kH - m - s, s, s, 255, 0, 255);
-  stripRect((kW - s) / 2, (kH - s) / 2, s, s, 255, 160, 0);
-  delay(3000);
+void roundRectF(int x, int y, int w, int h, int r, uint32_t c) {
+  if (kFlipX) x = kW - x - w;
+  if (kFlipY) y = kH - y - h;
+  tft.fillRoundRect(x, y, w, h, r, c);
 }
 
-void drawFace() {
+void circleF(int x, int y, int r, uint32_t c) { tft.fillCircle(tx(x), ty(y), r, c); }
+void ellipseF(int x, int y, int rx, int ry, uint32_t c) { tft.fillEllipse(tx(x), ty(y), rx, ry, c); }
+
+// Arc: angles in degrees, 0 = right, growing clockwise (screen y points down).
+void arcF(int x, int y, int r0, int r1, float a0, float a1, uint32_t c) {
+  float b0 = a0, b1 = a1;
+  if (kFlipX) b0 = 180 - a1, b1 = 180 - a0;
+  if (kFlipY) {
+    float t0 = -b1, t1 = -b0;
+    b0 = t0, b1 = t1;
+  }
+  while (b0 < 0) b0 += 360, b1 += 360;
+  tft.fillArc(tx(x), ty(y), r0, r1, b0, b1, c);
+}
+
+// ---------------- stages ----------------
+
+void stage1Squares() {
+  Serial.println("STAGE 1 (4 s): black with 5 squares:");
+  Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
+  Serial.println("  Upside down (white bottom-right)? set FLIP_180 to 0.");
+  const int s = 64, m = 16;
+  rectF(0, 0, kW, kH, col(0, 0, 0));
+  rectF(m, m, s, s, col(255, 255, 255));
+  rectF(kW - m - s, m, s, s, col(255, 255, 0));
+  rectF(m, kH - m - s, s, s, col(0, 255, 255));
+  rectF(kW - m - s, kH - m - s, s, s, col(255, 0, 255));
+  rectF((kW - s) / 2, (kH - s) / 2, s, s, col(255, 160, 0));
+  delay(4000);
+}
+
+void stage2SimpleFace() {
+  Serial.println("STAGE 2 (5 s): simple face from basic shapes");
+  const int cx = kW / 2;
+  rectF(0, 0, kW, kH, col(120, 220, 180));  // mint background, in strips
+  const uint32_t ink = col(22, 32, 40), shine = col(255, 255, 255), cheek = col(255, 140, 160);
+  for (int side = -1; side <= 1; side += 2) {
+    int ex = cx + side * 92;
+    roundRectF(ex - 32, 80, 64, 96, 32, ink);  // eye
+    circleF(ex + 11, 104, 12, shine);          // big shine
+    circleF(ex - 12, 150, 6, shine);           // small shine
+    ellipseF(cx + side * 150, 204, 34, 18, cheek);
+  }
+  arcF(cx, 176, 59, 73, 35, 145, ink);  // smile
+  delay(5000);
+}
+
+void stage3SmoothFace() {
+  Serial.println("STAGE 3: smooth face, sent in strips (about 4 s at 1 MHz)");
   uint32_t t0 = millis();
   static uint8_t raw[kW * 3];
+  static lgfx::rgb888_t strip[kW * STRIP_ROWS];
   for (int y0 = 0; y0 < kH; y0 += STRIP_ROWS) {
     for (int r = 0; r < STRIP_ROWS; r++) {
-      renderFaceRow(y0 + r, raw, false, MIRROR);
-      for (int i = 0; i < kW; i++) g_strip[r * kW + i] = px(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]);
+      renderFaceRow(y0 + r, raw, FLIP_180, MIRROR);
+      for (int i = 0; i < kW; i++) {
+        uint8_t R = raw[i * 3], G = raw[i * 3 + 1], B = raw[i * 3 + 2];
+        strip[r * kW + i] = SWAP_RB ? lgfx::rgb888_t(B, G, R) : lgfx::rgb888_t(R, G, B);
+      }
     }
-    tft.pushImage(0, y0, kW, STRIP_ROWS, g_strip);
+    tft.pushImage(0, y0, kW, STRIP_ROWS, strip);
   }
-  Serial.printf("STAGE 2: face drawn in %lu ms.\n", (unsigned long)(millis() - t0));
+  Serial.printf("  smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -231,12 +284,15 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face 3.0 - LovyanGFX, ILI9488, SPI2, %d MHz, no DMA, rotation %d\n", SPI_MHZ, ROTATION);
+  Serial.printf("Robot face 4.0 - LovyanGFX ILI9488, SPI2, %d MHz, DMA on, rotation 1, turned in software\n",
+                SPI_MHZ);
   bool ok = tft.init();
-  tft.setRotation(ROTATION);
-  Serial.printf("init: %s, size %d x %d\n", ok ? "ok" : "FAILED", (int)tft.width(), (int)tft.height());
-  squareCheck();
-  drawFace();
+  tft.setRotation(1);
+  Serial.printf("init: %s, size %d x %d (must be 480 x 320)\n", ok ? "ok" : "FAILED", (int)tft.width(),
+                (int)tft.height());
+  stage1Squares();
+  stage2SimpleFace();
+  if (SMOOTH_FACE) stage3SmoothFace();
   Serial.println("Done. The face stays on the screen.");
 }
 
