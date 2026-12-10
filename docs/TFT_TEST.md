@@ -109,6 +109,16 @@ The smooth face, sent as a picture, came out as one green line instead:
 - 5.1 turns DMA off (`dma_channel = 0`) as the only change. It also draws a face from filled
   shapes before the smooth face.
 
+**Result of 5.1:** the screen stayed on the squares.
+
+- The Serial Monitor shows the ESP32 sent both faces at full speed, so the sketch did not stop.
+- The screen stayed awake and kept its picture, but stopped taking new drawings right after the
+  squares.
+- The last chunk of the orange square came out in the wrong colour.
+
+5.2 keeps the simple face (no reset), then pulses RESET, runs the start-up commands again and
+draws the smooth face. It tests whether a reset brings the screen back.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
