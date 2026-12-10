@@ -119,6 +119,18 @@ The smooth face, sent as a picture, came out as one green line instead:
 5.2 keeps the simple face (no reset), then pulses RESET, runs the start-up commands again and
 draws the smooth face. It tests whether a reset brings the screen back.
 
+**Result of 5.2:** the squares stayed, so a reset and restart did not bring the drawing back.
+
+5.3 shows each step as a big change on the screen. It relies on one fact: after a RESET pulse
+with nothing else sent, a working ILI9488 turns white.
+
+1. It checks that the chip turns white before the stuck point.
+2. It draws a red band after the squares, to see if drawing still works.
+3. It checks whether the chip still turns white after the stuck point.
+
+If the chip ignores RESET after the stuck point, the chip itself has stopped (power or a frozen
+chip). If it turns white, the chip is alive and only the data link is stuck.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)

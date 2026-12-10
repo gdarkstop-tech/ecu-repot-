@@ -1,28 +1,29 @@
-// Robot face 5.2 (LovyanGFX + ILI9488) - a full 480 x 320 face on the 3.5" SPI screen.
+// Robot face 5.3 (LovyanGFX + ILI9488) - screen stuck test, then the face.
 // ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
 //
 // What we know (confirmed on the hardware):
 //   * The chip is an ILI9488 (ID 548066).
-//   * 5.0: waiting 150 ms after RESET before Sleep Out (the datasheet needs 120 ms; LovyanGFX
-//     1.3.1 waits 64 ms) fixed the white screen: black + 5 squares appear, the right way up
-//     in rotation 3.
-//   * 5.1 (DMA off): the Serial Monitor shows the ESP32 sent BOTH faces at full speed
-//     (4.2 s + 4.0 s), yet the screen kept showing the squares. The screen stayed awake and
-//     kept its picture, but stopped taking new drawings right after the squares. The last chunk
-//     of the orange square came out in the wrong colour, which suggests a corrupted transfer at
-//     that moment.
-// What 5.2 tests: does a RESET bring the screen back?
-//   Stage 2 (simple face) runs exactly as in 5.1, without any reset. Then the sketch pulses the
-//   RESET pin, runs the start-up commands again (without clearing, so it is quick) and draws the
-//   smooth face.
-//     smooth face appears  -> the screen gets stuck after a while and a reset frees it;
-//     still the squares    -> the problem is somewhere else (send the Serial Monitor text).
+//   * Waiting 150 ms after RESET before Sleep Out fixed the white screen (5.0): black + 5 squares
+//     appear, the right way up in rotation 3.
+//   * 5.1 and 5.2: the ESP32 sends everything at full speed (Serial log), but after the squares
+//     the screen keeps showing them and ignores new drawings. In 5.2 a RESET + restart before the
+//     face did not help either.
+// What 5.3 checks, one big visible step at a time:
+//   After a RESET pulse with nothing else sent, a working ILI9488 turns WHITE (datasheet: reset
+//   blanks the display and puts it to sleep). So:
+//     STEP 2 white?  -> the RESET wire reaches the chip (check while everything works)
+//     STEP 4 red?    -> drawing still works after the squares
+//     STEP 5 white?  -> the chip still reacts to RESET after it got stuck
+//   If STEP 5 stays on the squares, the chip itself has stopped (power or a frozen chip), not
+//   just the data link. If STEP 5 goes white, the chip is alive and only the data link is stuck.
 //
-// What you should see (Serial Monitor at 115200 shows the same steps):
-//   STAGE 1  black, then 5 squares for 3 s
-//   STAGE 2  simple face on a mint background, 6 s (5.1 never showed it - it may not show again)
-//   STAGE 3  a short WHITE flash (the reset), then the smooth face drawn from top to bottom
-//            in about 4 s - it stays.
+// What you should see (the Serial Monitor at 115200 prints each step as it starts):
+//   STEP 1  black, filling from top to bottom (about 4 s)
+//   STEP 2  RESET, nothing else sent for 5 s  -> WHITE
+//   STEP 3  black again, then the 5 squares (3 s)
+//   STEP 4  a RED band across the middle (4 s)
+//   STEP 5  RESET, nothing else sent for 5 s  -> WHITE
+//   STEP 6  black again, then the smooth face drawn from top to bottom - it stays
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -43,6 +44,14 @@ const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo
 // LovyanGFX's init() runs getInitCommands(0), (1), (2)... until one returns nullptr.
 // List 0 only waits, list 1 is LovyanGFX's own ILI9488 list (unchanged), list 2 wakes again.
 class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
+ public:
+  // LovyanGFX remembers the last drawing window and skips re-sending it. After a RESET the chip
+  // has forgotten it, so make the library send the full window again next time.
+  void forgetWindow() {
+    _xsxe = ~0u;
+    _ysye = ~0u;
+  }
+
  protected:
   const uint8_t* getInitCommands(uint8_t listno) const override {
     static constexpr uint8_t waitFirst[] = {
@@ -102,9 +111,11 @@ class LGFX : public lgfx::LGFX_Device {
     }
     setPanel(&_panel);
   }
+  Panel_ILI9488_Timed* timedPanel() { return &_panel; }
 };
 
 LGFX tft;
+Panel_ILI9488_Timed* gPanel = nullptr;  // set in setup()
 
 // ===== face renderer (plain C++, no Arduino calls) =====
 // Draws the face into one row of 480 RGB pixels (3 bytes each). Shapes are signed distance
@@ -226,8 +237,7 @@ void rectF(int x, int y, int w, int h, uint32_t c) {
 }
 
 void stage1Squares() {
-  Serial.println("STAGE 1: black, then 5 squares (stays 3 s):");
-  Serial.println("  WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
+  Serial.println("          squares: WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
   const int s = 64, m = 16;
   uint32_t t0 = millis();
   rectF(0, 0, kW, kH, col(0, 0, 0));
@@ -236,31 +246,11 @@ void stage1Squares() {
   rectF(m, kH - m - s, s, s, col(0, 255, 255));
   rectF(kW - m - s, kH - m - s, s, s, col(255, 0, 255));
   rectF((kW - s) / 2, (kH - s) / 2, s, s, col(255, 160, 0));
-  Serial.printf("  drawn in %lu ms\n", (unsigned long)(millis() - t0));
+  Serial.printf("          squares drawn in %lu ms\n", (unsigned long)(millis() - t0));
   delay(3000);
 }
 
-// Simple face: only filled shapes, so it uses the same fill path as the squares.
-void stage2SimpleFace() {
-  Serial.println("STAGE 2: simple face from filled shapes (stays 6 s)");
-  uint32_t t0 = millis();
-  const int cx = kW / 2;
-  rectF(0, 0, kW, kH, col(120, 220, 180));  // mint background, in strips
-  const uint32_t ink = col(22, 32, 40), shine = col(255, 255, 255), cheek = col(255, 140, 160);
-  for (int side = -1; side <= 1; side += 2) {
-    int ex = cx + side * 92;
-    tft.fillRoundRect(ex - 32, 80, 64, 96, 32, ink);  // eye
-    tft.fillCircle(ex + 11, 104, 12, shine);          // big white dot
-    tft.fillCircle(ex - 12, 150, 6, shine);           // small white dot
-    tft.fillEllipse(cx + side * 150, 204, 34, 18, cheek);
-  }
-  tft.fillArc(cx, 176, 59, 73, 35, 145, ink);  // smile (angles: 0 = right, clockwise)
-  Serial.printf("  drawn in %lu ms\n", (unsigned long)(millis() - t0));
-  delay(6000);
-}
-
 void stage3SmoothFace() {
-  Serial.println("STAGE 3: smooth face (a picture), drawn from top to bottom (about 4 s at 1 MHz)");
   uint32_t t0 = millis();
   static uint8_t raw[kW * 3];
   static lgfx::rgb888_t strip[kW * STRIP_ROWS];
@@ -274,22 +264,31 @@ void stage3SmoothFace() {
     }
     tft.pushImage(0, y0, kW, STRIP_ROWS, strip);
   }
-  Serial.printf("  smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
+  Serial.printf("          smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
 }
 
-// Pulse the screen's RESET pin, then run the start-up commands again (with the 150 ms wait),
-// without clearing the screen. The screen goes white for a moment while it restarts.
-void resetScreen() {
-  Serial.println("RESET: pulsing the screen's RESET pin and starting it again (short white flash)");
-  uint32_t t0 = millis();
+uint32_t gStart = 0;
+void stepLine(const char* text) {
+  Serial.printf("[%5.1f s] %s\n", (millis() - gStart) / 1000.0f, text);
+}
+
+// RESET pulse, then send NOTHING for holdMs. A working ILI9488 turns white.
+void resetAndHold(uint32_t holdMs) {
   pinMode(1, OUTPUT);
-  digitalWrite(1, LOW);   // RESET low
+  digitalWrite(1, LOW);
   delay(20);
-  digitalWrite(1, HIGH);  // RESET released
-  delay(150);             // datasheet: no Sleep Out within 120 ms of RESET
-  bool ok = tft.init_without_reset(false);  // start-up list (waits 150 ms again), no clear
+  digitalWrite(1, HIGH);
+  delay(holdMs);
+}
+
+// Full start-up again (RESET, 150 ms wait, start-up list, clear to black).
+void restartScreen() {
+  uint32_t t0 = millis();
+  gPanel->forgetWindow();
+  bool ok = tft.init();
   tft.setRotation(ROTATION);
-  Serial.printf("  restart %s in %lu ms\n", ok ? "ok" : "FAILED", (unsigned long)(millis() - t0));
+  gPanel->forgetWindow();
+  Serial.printf("          restart %s in %lu ms\n", ok ? "ok" : "FAILED", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -300,21 +299,40 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face 5.2 - ILI9488, start-up timing fix, DMA off, reset test, SPI2, %d MHz, rotation %d\n",
-                SPI_MHZ, ROTATION);
-  uint32_t t0 = millis();
-  bool ok = tft.init();
-  tft.setRotation(ROTATION);
-  Serial.printf("init: %s in %lu ms (must be more than 600 ms), size %d x %d (must be 480 x 320)\n",
-                ok ? "ok" : "FAILED", (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
+  Serial.printf("Robot face 5.3 - screen stuck test, ILI9488, DMA off, SPI2, %d MHz, rotation %d\n", SPI_MHZ,
+                ROTATION);
+  gPanel = tft.timedPanel();
+  gStart = millis();
+
+  stepLine("STEP 1: start-up -> the screen turns BLACK from top to bottom (about 4 s)");
+  restartScreen();
+  delay(2000);
+
+  stepLine("STEP 2: RESET, nothing else sent for 5 s -> the screen should turn WHITE");
+  resetAndHold(5000);
+
+  stepLine("STEP 3: start-up again -> BLACK, then the 5 squares (3 s)");
+  restartScreen();
   stage1Squares();
-  stage2SimpleFace();  // same as 5.1, no reset
-  resetScreen();       // new in 5.2
+
+  stepLine("STEP 4: a RED band across the middle (4 s) - does it appear over the squares?");
+  {
+    uint32_t t0 = millis();
+    rectF(0, 120, kW, 80, col(255, 0, 0));
+    Serial.printf("          red band sent in %lu ms\n", (unsigned long)(millis() - t0));
+  }
+  delay(4000);
+
+  stepLine("STEP 5: RESET, nothing else sent for 5 s -> WHITE again, or do the squares stay?");
+  resetAndHold(5000);
+
+  stepLine("STEP 6: start-up again -> BLACK, then the smooth face from top to bottom (stays)");
+  restartScreen();
   stage3SmoothFace();
-  Serial.println("Done. The smooth face should stay on the screen.");
-  Serial.println("Tell Claude, with a photo of the end:");
-  Serial.println("  1) Stage 2: did the simple face on mint appear, or did the squares stay?");
-  Serial.println("  2) Stage 3: after the white flash, did the smooth face appear?");
+
+  stepLine("Done.");
+  Serial.println("Tell Claude yes or no for each, plus this Serial text:");
+  Serial.println("  STEP 2 white?   STEP 4 red band?   STEP 5 white?   STEP 6 face?");
 }
 
 void loop() { delay(1000); }
