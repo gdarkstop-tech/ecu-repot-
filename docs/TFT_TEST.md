@@ -131,6 +131,29 @@ with nothing else sent, a working ILI9488 turns white.
 If the chip ignores RESET after the stuck point, the chip itself has stopped (power or a frozen
 chip). If it turns white, the chip is alive and only the data link is stuck.
 
+### Cross-check with TFT_eSPI
+
+[`Robot_Face_TFT_eSPI`](../firmware/arduino_tests/Robot_Face_TFT_eSPI/Robot_Face_TFT_eSPI.ino)
+runs the same steps with TFT_eSPI 2.5.43, a library written completely differently from LovyanGFX:
+
+- It waits 150 ms after RESET.
+- On this 18-bit screen, it sends every byte through the standard Arduino SPI library, without DMA.
+
+If TFT_eSPI draws every step, the fault is in how LovyanGFX talks to this screen. If it also gets
+stuck, the fault is in the hardware.
+
+**Setup:** TFT_eSPI reads its settings from the library folder. Copy
+[`User_Setup_BMO.h`](../firmware/arduino_tests/Robot_Face_TFT_eSPI/User_Setup_BMO.h) over
+`Documents\Arduino\libraries\TFT_eSPI\User_Setup.h`. If you skip this, the sketch stops at
+compile time with a message.
+
+**Two settings matter:**
+
+- `USE_HSPI_PORT` is required on the ESP32-S3 with Arduino core 2.0.x. Without it, TFT_eSPI's
+  default port points at register address 0 there and crashes.
+- The sketch sets the orientation byte to `0xB8`. This is the orientation proven with LovyanGFX
+  (rotation 3). TFT_eSPI's own landscape rotations are a mirror image of it on this screen.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
