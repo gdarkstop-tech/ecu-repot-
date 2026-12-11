@@ -21,15 +21,17 @@
 #include "hw_audio.h"
 #include "hw_debug_link.h"
 #include "hw_display.h"
+#include "hw_motion.h"
 #include "hw_net.h"
 #include "hw_settings.h"
+#include "motion.h"
 #include "offline_tutor.h"
 #include "robot.h"
 #include "utterance_buffer.h"
 #include "vad.h"
 
 #ifndef ROBOT_FW_VERSION
-#define ROBOT_FW_VERSION "0.6.0"
+#define ROBOT_FW_VERSION "0.7.0"
 #endif
 
 using namespace robot;
@@ -53,6 +55,12 @@ Vad g_vad;
 UtteranceBuffer g_utt;
 OfflineTutor g_offline;
 int16_t* g_uttStorage = nullptr;
+// ---- movement (docs/MOTION.md): decisions in robot_logic/motion.h, pins in hw_motion
+MotionController g_motion;
+ServoController g_servo;
+MotorOutput g_motorOut;
+DistanceSensor g_tof;
+Drive g_lastDrive = Drive::Stop;
 
 // ---- debug jobs that span several loop iterations
 struct MicTestJob {
@@ -106,6 +114,14 @@ class Platform : public IRobotPlatform {
     i.lang = g_settings.lang;
     i.childAge = g_settings.childAge;
     i.volume = g_settings.volume;
+    uint32_t now = millis();
+    i.motionEnabled = g_motion.enabled();
+    i.servoEnabled = g_servo.enabled();
+    i.tofPresent = g_tof.present();
+    i.distanceMm = g_motion.distanceMm(now);
+    i.drive = toString(g_motion.drive());
+    i.lastStop = g_motion.lastStopReason();
+    i.watchdogTrips = g_motorOut.watchdogTrips();
   }
 
   bool runCommand(const DebugCommand& c, char* err, size_t n) override;
@@ -131,9 +147,43 @@ void emitConfig() {
   doc["mic_channel"] = g_settings.micChannel;
   doc["speaker"] = g_settings.speaker ? "on" : "off";
   doc["screen"] = g_settings.lightScreen ? "light" : "dark";
-  char line[512];
+  doc["motion"] = g_settings.motion ? "on" : "off";
+  doc["servo"] = g_settings.servo ? "on" : "off";
+  doc["servo_min"] = g_settings.servoMin;
+  doc["servo_max"] = g_settings.servoMax;
+  doc["servo_home"] = g_settings.servoHome;
+  doc["max_speed"] = g_settings.maxSpeed;
+  doc["obstacle_mm"] = g_settings.obstacleMm;
+  doc["motor_invert"] = g_settings.motorInvert;
+  char line[768];
   serializeJson(doc, line, sizeof(line));
   g_link.writeLine(line);
+}
+
+// Copies the movement settings into the controllers. Enabling either output attaches the PWM.
+void applyMotionSettings(uint32_t now) {
+  MotionConfig& m = g_motion.config();
+  m.maxSpeedPct = g_settings.maxSpeed;
+  if (m.defaultSpeedPct > m.maxSpeedPct) m.defaultSpeedPct = m.maxSpeedPct;
+  if (m.turnSpeedPct > m.maxSpeedPct) m.turnSpeedPct = m.maxSpeedPct;
+  m.obstacleStopMm = g_settings.obstacleMm;
+  m.invertLeft = !strcmp(g_settings.motorInvert, "left") || !strcmp(g_settings.motorInvert, "both");
+  m.invertRight = !strcmp(g_settings.motorInvert, "right") || !strcmp(g_settings.motorInvert, "both");
+  ServoConfig& sv = g_servo.config();
+  sv.minDeg = g_settings.servoMin;
+  sv.maxDeg = g_settings.servoMax;
+  sv.homeDeg = g_settings.servoHome;
+  g_motion.setEnabled(g_settings.motion, now);
+  g_servo.setEnabled(g_settings.servo, now);
+  if (g_settings.motion || g_settings.servo) g_motorOut.begin();
+}
+
+// Physical emergency stop: the mute button while anything moves (works with no network).
+void emergencyStop(uint32_t now, const char* why) {
+  g_motion.emergencyStop(now, why);
+  g_servo.setEnabled(false, now);  // drops queued moves and the pulse
+  g_servo.setEnabled(g_settings.servo, now);
+  g_link.logf("warn", "emergency stop (%s)", why);
 }
 
 bool Platform::runCommand(const DebugCommand& c, char* err, size_t n) {
@@ -147,6 +197,9 @@ bool Platform::runCommand(const DebugCommand& c, char* err, size_t n) {
       if (strcmp(c.key, "mic_gain") == 0) g_mic.setGain(g_settings.micGain);
       if (strcmp(c.key, "child_age") == 0) g_offline.setAge(g_settings.childAge);
       if (strcmp(c.key, "screen") == 0) g_face.setLightScreen(g_settings.lightScreen);
+      if (!strcmp(c.key, "motion") || !strncmp(c.key, "servo", 5) || !strcmp(c.key, "max_speed") ||
+          !strcmp(c.key, "obstacle_mm") || !strcmp(c.key, "motor_invert"))
+        applyMotionSettings(now);
       bool needsReboot = strcmp(c.key, "oled_driver") == 0 || strcmp(c.key, "mic_channel") == 0 ||
                          strcmp(c.key, "speaker") == 0;
       char line[160];
@@ -212,6 +265,35 @@ bool Platform::runCommand(const DebugCommand& c, char* err, size_t n) {
       g_loopback.until = now + (c.ms ? (c.ms > 8000 ? 8000 : c.ms) : 3000);
       g_link.logf("info", "loopback: recording, speak now");
       return true;
+    case CmdType::Move: {
+      Drive d = Drive::Stop;
+      parseDrive(c.value, d);
+      MoveResult r = g_motion.command(d, c.speed, c.ms, now);
+      if (r != MoveResult::Ok) return snprintf(err, n, "%s", toString(r)), false;
+      return true;
+    }
+    case CmdType::Stop:
+      g_motion.stop(now, "command");
+      return true;
+    case CmdType::Servo: {
+      if (!g_servo.enabled()) return snprintf(err, n, "servo_disabled"), false;
+      if (c.deg >= 0) {
+        if (!g_servo.moveTo(c.deg, now)) g_link.logf("warn", "servo: %d clamped to the limits", c.deg);
+      } else {
+        Gesture gst = Gesture::Home;
+        parseGesture(c.value, gst);
+        g_servo.gesture(gst, now);
+      }
+      return true;
+    }
+    case CmdType::Distance: {
+      if (!g_tof.present()) return snprintf(err, n, "no_sensor"), false;
+      char line[96];
+      snprintf(line, sizeof(line), "{\"evt\":\"distance\",\"mm\":%d,\"fresh\":%s,\"errors\":%lu}", g_tof.last(),
+               g_motion.distanceMm(now) >= 0 ? "true" : "false", (unsigned long)g_tof.errors());
+      g_link.writeLine(line);
+      return true;
+    }
     default:
       snprintf(err, n, "unsupported");
       return false;
@@ -272,6 +354,8 @@ void handleMicFrame(const int16_t* f, uint32_t now) {
     g_loopback.samples += take;
     return;
   }
+  // Motors and the servo are loud next to the microphone: no listening while anything moves.
+  if (g_motion.active() || g_servo.moving()) return;
   g_conv.onMicFrame(f, MicInput::kFrame, now);
 }
 
@@ -329,10 +413,30 @@ void manageOffline(uint32_t now) {
   if (g_offline.active() && st == RobotState::Idle && convIdle) g_offline.resume(g_robot, now);  // after speech
 }
 
+void tickMotion(uint32_t now) {
+  int mm;
+  if (g_tof.poll(mm)) g_motion.setDistance(mm, now);
+  if (g_motorOut.takeTrip()) emergencyStop(now, "watchdog");
+  g_motion.tick(now);
+  g_servo.tick(now);
+  g_motorOut.apply(g_motion.output(), g_servo.pulseUs());
+  Drive d = g_motion.drive();
+  if (d != g_lastDrive) {
+    char line[96];
+    if (d == Drive::Stop)
+      snprintf(line, sizeof(line), "{\"evt\":\"motion\",\"drive\":\"stop\",\"reason\":\"%s\"}", g_motion.lastStopReason());
+    else
+      snprintf(line, sizeof(line), "{\"evt\":\"motion\",\"drive\":\"%s\"}", toString(d));
+    g_link.writeLine(line);
+    g_lastDrive = d;
+  }
+}
+
 }  // namespace
 
 // ================================================================== Arduino entry points
 void setup() {
+  MotorOutput::beginEarly();  // motor + servo pins LOW before anything else
   g_link.begin(115200);
   uint32_t now = millis();
 
@@ -348,6 +452,13 @@ void setup() {
               (unsigned)ESP.getPsramSize());
 
   g_button.begin(PIN_MUTE_BUTTON);
+
+  // Movement: off unless the settings enable it; even then nothing moves until commanded.
+  g_motion.begin(now);
+  g_servo.begin(now);
+  bool tof = g_tof.begin();  // after the display: shares its I2C bus
+  g_link.logf("info", "motion: wheels=%s servo=%s tof=%s", g_settings.motion ? "on" : "off",
+              g_settings.servo ? "on" : "off", tof ? "VL53L0X" : "none");
 
   // Audio: the drivers install even when the modules are absent (I2S cannot detect them);
   // presence is judged later from real signal (mic) or by a person listening (speaker).
@@ -372,6 +483,7 @@ void setup() {
   g_wifi.begin(&g_settings, logCb, nullptr);
   g_gw.begin(&g_settings, &g_wifi, &g_spk, logCb, nullptr);
   if (!g_settings.wifiConfigured()) g_link.logf("warn", "no Wi-Fi configured: running offline (see README: provisioning)");
+  applyMotionSettings(millis());  // last: the watchdog starts with the main loop about to run
 }
 
 void loop() {
@@ -383,7 +495,8 @@ void loop() {
 
   switch (g_button.poll(now)) {
     case Button::Event::Short:
-      g_robot.onMuteButton(now);
+      if (g_motion.active() || g_servo.moving()) emergencyStop(now, "button");
+      else g_robot.onMuteButton(now);
       break;
     case Button::Event::Long:
       if (g_offline.active()) g_offline.nextActivity(g_robot, now);
@@ -398,6 +511,7 @@ void loop() {
   g_mic.setEnabled(wantMic);
   while (g_mic.readFrame(frame, 0)) handleMicFrame(frame, now);
 
+  tickMotion(now);
   g_conv.tick(now);
   g_robot.tick(now);
   manageOffline(now);

@@ -203,6 +203,48 @@ void test_utf8_truncate_never_splits() {
   TEST_ASSERT_EQUAL_STRING("a", dst2);
 }
 
+void test_move_command() {
+  DebugCommand c;
+  const char* d = nullptr;
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"move\",\"dir\":\"back\",\"speed\":40,\"ms\":700}", c));
+  TEST_ASSERT_EQUAL((int)CmdType::Move, (int)c.type);
+  TEST_ASSERT_EQUAL_STRING("backward", c.value);  // aliases are normalised
+  TEST_ASSERT_EQUAL(40, c.speed);
+  TEST_ASSERT_EQUAL_UINT32(700, c.ms);
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"move\",\"dir\":\"left\"}", c));
+  TEST_ASSERT_EQUAL(0, c.speed);  // default
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"move\"}", c, &d));
+  TEST_ASSERT_EQUAL_STRING("dir", d);
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"move\",\"dir\":\"up\"}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"move\",\"dir\":\"forward\",\"speed\":0}", c, &d));
+  TEST_ASSERT_EQUAL_STRING("speed", d);
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"move\",\"dir\":\"forward\",\"speed\":101}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"move\",\"dir\":\"forward\",\"ms\":-5}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"stop\"}", c));
+  TEST_ASSERT_EQUAL((int)CmdType::Stop, (int)c.type);
+}
+
+void test_servo_command() {
+  DebugCommand c;
+  const char* d = nullptr;
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"servo\",\"deg\":120}", c));
+  TEST_ASSERT_EQUAL((int)CmdType::Servo, (int)c.type);
+  TEST_ASSERT_EQUAL(120, c.deg);
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"servo\",\"gesture\":\"NOD\"}", c));
+  TEST_ASSERT_EQUAL(-1, c.deg);
+  TEST_ASSERT_EQUAL_STRING("nod", c.value);
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"servo\"}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam,
+                    (int)parse("{\"cmd\":\"servo\",\"deg\":90,\"gesture\":\"nod\"}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"servo\",\"deg\":181}", c, &d));
+  TEST_ASSERT_EQUAL_STRING("deg", d);
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"servo\",\"deg\":\"90\"}", c, &d));
+  TEST_ASSERT_EQUAL((int)ParseError::BadParam, (int)parse("{\"cmd\":\"servo\",\"gesture\":\"dance\"}", c, &d));
+  TEST_ASSERT_EQUAL_STRING("gesture", d);
+  TEST_ASSERT_EQUAL((int)ParseError::None, (int)parse("{\"cmd\":\"distance\"}", c));
+  TEST_ASSERT_EQUAL((int)CmdType::Distance, (int)c.type);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_valid_face_command);
@@ -225,5 +267,7 @@ int main() {
   RUN_TEST(test_framer_lines_crlf_and_empty);
   RUN_TEST(test_framer_overflow_discards_until_newline_then_recovers);
   RUN_TEST(test_utf8_truncate_never_splits);
+  RUN_TEST(test_move_command);
+  RUN_TEST(test_servo_command);
   return UNITY_END();
 }

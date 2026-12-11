@@ -35,21 +35,27 @@
 #define PIN_AMP_DIN 17
 #define PIN_AMP_SD 18   // amplifier enable: HIGH = on (left channel), LOW = shutdown
 
-// ---------------------------------------------------------------- planned, not used yet
-// MicroSD (SPI, ESP32-S3 FSPI default pins)
-#define PIN_SD_CS 10
-#define PIN_SD_MOSI 11
-#define PIN_SD_SCK 12
-#define PIN_SD_MISO 13
-// VL53L0X distance sensor (I2C shared with OLED) — shutdown line
-#define PIN_TOF_XSHUT 14
-// MG90S servo (LEDC PWM 50 Hz). Power the servo from 5 V, NOT the 3.3 V rail.
-#define PIN_SERVO 21
-// DRV8833 dual H-bridge for two TT gear motors
+// ---------------------------------------------------------------- movement (docs/MOTION.md)
+// Implemented in firmware 0.7.0; NOT yet verified on hardware. Off until `motion on` / `servo on`.
+// DRV8833 dual H-bridge, two TT gear motors. A = left wheel, B = right wheel.
+// GPIO39-42 float at reset (no internal pulls, ESP32-S3 datasheet) and the DRV8833 has
+// internal pull-downs, so the motors coast while the chip boots. Optional extra safety:
+// 10 kOhm from each IN pin to GND. Motor power (VM) comes from the 4xAA pack, never a GPIO.
 #define PIN_MOTOR_AIN1 39
 #define PIN_MOTOR_AIN2 40
 #define PIN_MOTOR_BIN1 41
 #define PIN_MOTOR_BIN2 42
+// One MG90S servo (LEDC 50 Hz). Signal only from the ESP32; power from the 4xAA pack.
+#define PIN_SERVO 21
+// VL53L0X distance sensor: on the I2C bus above (0x29), optional, detected at boot.
+// Its XSHUT pin is left to the module's own pull-up (only needed for several sensors).
+
+// ---------------------------------------------------------------- planned, not used yet
+// MicroSD (SPI, ESP32-S3 FSPI default pins) — will be re-planned with the TFT (shared SPI)
+#define PIN_SD_CS 10
+#define PIN_SD_MOSI 11
+#define PIN_SD_SCK 12
+#define PIN_SD_MISO 13
 // AI-Thinker ESP32-CAM: separate MCU, NOT implemented yet (docs/CAMERA_PLAN.md).
 // Planned: UART1 link, S3 GPIO1 (TX) -> CAM GPIO13, CAM GPIO14 -> S3 GPIO2 (RX); CAM has no Wi-Fi.
 #define PIN_CAM_UART_TX 1

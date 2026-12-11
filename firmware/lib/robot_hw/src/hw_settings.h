@@ -23,6 +23,16 @@ struct Settings {
   char micChannel[6] = "left";    // left | right (depends on the INMP441 L/R pin)
   bool speaker = false;           // MAX98357A installed? false = answers shown as text on the OLED
   bool lightScreen = true;        // BMO look: lit screen, dark face (false: dark screen, lit face)
+  // ---- movement (docs/MOTION.md). Both OFF by default: nothing moves until a person turns
+  // it on, after checking the wiring and that the robot stands where it may move.
+  bool motion = false;            // DRV8833 wheels
+  bool servo = false;             // MG90S
+  uint8_t servoMin = 30;          // mechanical limits of the servo's linkage, degrees
+  uint8_t servoMax = 150;
+  uint8_t servoHome = 90;
+  uint8_t maxSpeed = 80;          // % cap for any wheel command
+  uint16_t obstacleMm = 150;      // forward refused / stopped closer than this (VL53L0X)
+  char motorInvert[6] = "none";   // none | left | right | both (a motor wired the other way)
 
   bool wifiConfigured() const { return wifiSsid[0] != 0; }
   bool gatewayConfigured() const { return gatewayUrl[0] != 0 && deviceToken[0] != 0; }

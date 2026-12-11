@@ -1,9 +1,11 @@
 #include "debug_protocol.h"
 
 #include <ArduinoJson.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
+#include "motion.h"
 #include "utf8.h"
 
 namespace robot {
@@ -11,7 +13,8 @@ namespace robot {
 namespace {
 const char* const kCmdNames[] = {"ping",   "hello",    "status",     "state", "face",     "text",      "show",
                                  "say",    "mute",     "clear",      "selftest", "config", "config_get", "reboot",
-                                 "i2c_scan", "mic_test", "tone",     "wifi_scan", "turn_text", "loopback", "read"};
+                                 "i2c_scan", "mic_test", "tone",     "wifi_scan", "turn_text", "loopback", "read",
+                                 "move",   "stop",     "servo",      "distance"};
 static_assert(sizeof(kCmdNames) / sizeof(kCmdNames[0]) == (size_t)CmdType::kCount, "cmd names");
 
 bool lookupCmd(const char* s, CmdType& out) {
@@ -194,6 +197,47 @@ ParseError parseCommand(const char* line, size_t len, DebugCommand& out, const c
           if (detail) *detail = "value";
           return ParseError::BadParam;
         }
+      }
+      break;
+    }
+    case CmdType::Move: {
+      JsonVariantConst d = o["dir"];
+      Drive drive;
+      if (!d.is<const char*>() || !parseDrive(d.as<const char*>(), drive)) {
+        if (detail) *detail = "dir";
+        return ParseError::BadParam;
+      }
+      snprintf(out.value, sizeof(out.value), "%s", toString(drive));
+      JsonVariantConst sp = o["speed"];
+      if (!sp.isNull()) {
+        if (!sp.is<long>() || sp.as<long>() < 1 || sp.as<long>() > 100) {
+          if (detail) *detail = "speed";
+          return ParseError::BadParam;
+        }
+        out.speed = (uint8_t)sp.as<long>();
+      }
+      break;
+    }
+    case CmdType::Servo: {
+      JsonVariantConst dg = o["deg"];
+      JsonVariantConst g = o["gesture"];
+      if (dg.isNull() == g.isNull()) {  // exactly one of the two
+        if (detail) *detail = dg.isNull() ? "deg" : "gesture";
+        return ParseError::BadParam;
+      }
+      if (!dg.isNull()) {
+        if (!dg.is<long>() || dg.as<long>() < 0 || dg.as<long>() > 180) {
+          if (detail) *detail = "deg";
+          return ParseError::BadParam;
+        }
+        out.deg = (int16_t)dg.as<long>();
+      } else {
+        Gesture gesture;
+        if (!g.is<const char*>() || !parseGesture(g.as<const char*>(), gesture)) {
+          if (detail) *detail = "gesture";
+          return ParseError::BadParam;
+        }
+        snprintf(out.value, sizeof(out.value), "%s", toString(gesture));
       }
       break;
     }

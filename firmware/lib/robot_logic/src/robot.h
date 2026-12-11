@@ -42,6 +42,13 @@ struct DeviceInfo {
   const char* lang = "auto";
   uint8_t childAge = 0;
   uint8_t volume = 0;
+  bool motionEnabled = false;   // setting `motion` (wheels)
+  bool servoEnabled = false;    // setting `servo`
+  bool tofPresent = false;      // VL53L0X answered on I2C at boot
+  int distanceMm = -1;          // last fresh reading, -1 = unknown
+  const char* drive = "stop";
+  const char* lastStop = "";
+  uint32_t watchdogTrips = 0;
 };
 
 class IRobotPlatform {

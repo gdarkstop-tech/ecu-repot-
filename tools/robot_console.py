@@ -9,6 +9,7 @@ Console commands (anything starting with '{' is sent as raw JSON):
     face happy | state LISTENING | text Hello | show letter A | say Hi there | mute on|off
     status | ping | selftest | mic 3000 | tone 440 | loopback | wifi | ask <question> | config_get
     read <text>        show text the way an answer is shown without a speaker
+    move <dir> [speed] [ms] | stop | servo <deg|home|nod|wave> | distance   (docs/MOTION.md)
     set <key> <value>   (wifi_ssid, gateway_url, lang, child_age, volume, mic_gain, oled_driver, mic_channel,
                          speaker on|off, screen light|dark)
     secret <key>        (wifi_pass / device_token, typed hidden)
@@ -128,6 +129,19 @@ def repl(link: RobotLink) -> None:
             link.send("config", key=key, value=value)
         elif cmd == "secret":
             link.send("config", key=rest, value=getpass.getpass(f"{rest} (hidden): "))
+        elif cmd == "move":  # move <dir> [speed%] [ms]
+            parts = rest.split()
+            args = {"dir": parts[0] if parts else "forward"}
+            if len(parts) > 1 and parts[1].isdigit():
+                args["speed"] = int(parts[1])
+            if len(parts) > 2 and parts[2].isdigit():
+                args["ms"] = int(parts[2])
+            link.send("move", **args)
+        elif cmd == "servo":  # servo <deg> | servo <home|nod|wave>
+            if rest.isdigit():
+                link.send("servo", deg=int(rest))
+            else:
+                link.send("servo", gesture=rest or "home")
         elif cmd == "loopback":
             print("  speak after the beep...")
             link.send("loopback", ms=3000)

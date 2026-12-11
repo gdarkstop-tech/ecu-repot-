@@ -299,6 +299,14 @@ void Robot::emitStatus(uint32_t now) {
   gw["token_set"] = info.tokenSet;  // the token itself is never reported
   doc["lang"] = info.lang;
   doc["child_age"] = info.childAge;
+  JsonObject mo = doc["motion"].to<JsonObject>();
+  mo["wheels"] = info.motionEnabled;
+  mo["servo"] = info.servoEnabled;
+  mo["drive"] = info.drive;
+  mo["last_stop"] = info.lastStop;
+  mo["tof"] = info.tofPresent;
+  mo["distance_mm"] = info.distanceMm;
+  mo["watchdog_trips"] = info.watchdogTrips;
   emitDoc(platform_, doc);
 }
 

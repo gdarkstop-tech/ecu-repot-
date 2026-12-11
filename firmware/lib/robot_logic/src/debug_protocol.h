@@ -42,6 +42,10 @@ enum class CmdType : uint8_t {
   TurnText,   // send text to the AI gateway as if it had been spoken (tests network+TTS+speaker)
   Loopback,   // record N ms then play it back (mic + speaker check by ear)
   Read,       // show a full answer as scrolling text (the no-speaker output mode)
+  Move,       // drive the wheels: {"cmd":"move","dir":"forward","speed":60,"ms":800} (time-bounded)
+  Stop,       // stop the wheels at once (always accepted)
+  Servo,      // {"cmd":"servo","deg":120} or {"cmd":"servo","gesture":"nod"}
+  Distance,   // read the VL53L0X distance sensor once
   kCount
 };
 const char* toString(CmdType t);
@@ -61,6 +65,8 @@ struct DebugCommand {
   char value[kMaxValueBytes + 1] = {0};  // show value / turn_text language
   char key[kMaxKeyBytes + 1] = {0};      // config key
   char longText[kMaxLongTextBytes + 1] = {0};  // read
+  uint8_t speed = 0;  // move: 1..100 %, 0 = default
+  int16_t deg = -1;   // servo: 0..180, -1 = not given (then value holds a gesture name)
 };
 
 enum class ParseError : uint8_t {

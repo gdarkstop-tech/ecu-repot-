@@ -71,6 +71,21 @@ bool SettingsStore::load(Settings& s) {
   if (p.isKey("mic_ch")) p.getString("mic_ch", s.micChannel, sizeof(s.micChannel));
   s.speaker = p.getBool("spk", s.speaker);
   s.lightScreen = p.getBool("scr_light", s.lightScreen);
+  s.motion = p.getBool("motion", s.motion);
+  s.servo = p.getBool("servo", s.servo);
+  s.servoMin = p.getUChar("srv_min", s.servoMin);
+  s.servoMax = p.getUChar("srv_max", s.servoMax);
+  s.servoHome = p.getUChar("srv_home", s.servoHome);
+  s.maxSpeed = p.getUChar("max_speed", s.maxSpeed);
+  s.obstacleMm = p.getUShort("obst_mm", s.obstacleMm);
+  if (p.isKey("mot_inv")) p.getString("mot_inv", s.motorInvert, sizeof(s.motorInvert));
+  // Stored limits are re-checked: an inconsistent set falls back to the safe defaults.
+  if (s.servoMin >= s.servoMax || s.servoMax > 180 || s.servoHome < s.servoMin || s.servoHome > s.servoMax) {
+    Settings d;
+    s.servoMin = d.servoMin;
+    s.servoMax = d.servoMax;
+    s.servoHome = d.servoHome;
+  }
   p.end();
   return true;
 }
@@ -133,6 +148,40 @@ bool SettingsStore::set(Settings& s, const char* key, const char* v, char* err, 
   } else if (strcmp(key, "mic_channel") == 0) {
     if (strcmp(v, "left") && strcmp(v, "right")) ok = fail("mic_left_right");
     else { copy(s.micChannel, sizeof(s.micChannel), v); p.putString("mic_ch", v); }
+  } else if (strcmp(key, "motion") == 0 || strcmp(key, "servo") == 0) {
+    bool motion = strcmp(key, "motion") == 0;
+    if (strcmp(v, "on") && strcmp(v, "off")) ok = fail(motion ? "motion_on_off" : "servo_on_off");
+    else if (motion) { s.motion = strcmp(v, "on") == 0; p.putBool("motion", s.motion); }
+    else { s.servo = strcmp(v, "on") == 0; p.putBool("servo", s.servo); }
+  } else if (strcmp(key, "servo_min") == 0 || strcmp(key, "servo_max") == 0 || strcmp(key, "servo_home") == 0) {
+    uint8_t lo = s.servoMin, hi = s.servoMax, home = s.servoHome;
+    if (!parseInt(v, 0, 180, n)) ok = fail("deg_0_180");
+    else {
+      if (key[6] == 'm' && key[7] == 'i') lo = (uint8_t)n;
+      else if (key[6] == 'm') hi = (uint8_t)n;
+      else home = (uint8_t)n;
+      // home must stay inside the limits; widen/narrow the limits first, then move home
+      if (lo >= hi) ok = fail("servo_min_lt_max");
+      else if (home < lo || home > hi) ok = fail("servo_home_in_limits");
+      else {
+        s.servoMin = lo;
+        s.servoMax = hi;
+        s.servoHome = home;
+        p.putUChar("srv_min", lo);
+        p.putUChar("srv_max", hi);
+        p.putUChar("srv_home", home);
+      }
+    }
+  } else if (strcmp(key, "max_speed") == 0) {
+    if (!parseInt(v, 20, 100, n)) ok = fail("max_speed_20_100");
+    else { s.maxSpeed = (uint8_t)n; p.putUChar("max_speed", s.maxSpeed); }
+  } else if (strcmp(key, "obstacle_mm") == 0) {
+    if (!parseInt(v, 50, 1000, n)) ok = fail("obstacle_mm_50_1000");
+    else { s.obstacleMm = (uint16_t)n; p.putUShort("obst_mm", s.obstacleMm); }
+  } else if (strcmp(key, "motor_invert") == 0) {
+    if (strcmp(v, "none") && strcmp(v, "left") && strcmp(v, "right") && strcmp(v, "both"))
+      ok = fail("invert_none_left_right_both");
+    else { copy(s.motorInvert, sizeof(s.motorInvert), v); p.putString("mot_inv", v); }
   } else {
     ok = fail("unknown_key");
   }
