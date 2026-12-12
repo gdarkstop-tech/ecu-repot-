@@ -215,6 +215,22 @@ uses the same screen settings as 6.0. It adds:
 **Precaution:** GPIO10 (the microSD chip select) is held high, so a connected card ignores the screen
 traffic.
 
+**Result of animated 1.0:** at 10 MHz the screen showed only a thin green line at the top (the
+face's first strip), then took nothing more. This looks like the same "stops taking drawings"
+behaviour, triggered at once by the higher speed. Version 4.x at 4 MHz showed a similar green line
+at the top.
+
+**Animated 1.1:**
+
+1. Animates at 1 MHz by default, the proven speed. A blink frame takes about 0.3 s, so blinks look
+   jerky.
+2. Drives SCK, MOSI, DC and CS with the gentlest pad strength (`gpio_set_drive_capability`, level
+   0). Slower edges ring less on long jumper wires. This is software only, with no wiring change.
+3. `speed N` and `drive N` restart the screen first, so a failed speed cannot leave it stuck. The
+   speed can then be raised step by step.
+4. Fixes a 1.0 bug: after a RESET, LovyanGFX could skip re-sending the drawing window, which the
+   restarted chip has forgotten. The cached window is now cleared after every restart.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)

@@ -1,16 +1,19 @@
-// Robot face - animated 1.0 (LovyanGFX + ILI9488). Blinks, looks around, changes expression,
+// Robot face - animated 1.1 (LovyanGFX + ILI9488). Blinks, looks around, changes expression,
 // and reacts to the Serial Monitor and to the BOOT button on the ESP32 board.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
 // Built on Robot face 6.0, which drew the full face on 2026-12-12. Same screen settings:
 //   ILI9488, SPI2, mode 0, DMA off, rotation 3, 150 ms wait after RESET + a second wake-up,
 //   pins SCK 12, MOSI 11, DC 2, CS 47, RESET 1.
-// New:
-//   * The screen starts at 1 MHz (proven), then switches to ANIM_MHZ for the animation.
-//     At 1 MHz one full redraw takes ~4 s - far too slow to animate - so only the parts that
-//     change are redrawn (an eye, or the mouth), and the speed is raised.
-//     ANIM_MHZ is NOT proven yet on this wiring: if the face looks noisy, striped or stops
-//     changing, type  speed 4  (or  speed 1 ) in the Serial Monitor - no re-upload needed.
+// Animation: only the parts that change are redrawn (an eye, or the mouth).
+// 1.0 animated at 10 MHz: the screen showed only a thin green line at the top (the first strip),
+// then took nothing more. So 1.1:
+//   * animates at 1 MHz by default (proven). At 1 MHz a blink frame takes ~0.3 s, so blinks
+//     look jerky. Find the fastest clean speed with  speed 2 ,  speed 4 , ... (see below);
+//   * drives the screen pins with gentler edges (PIN_DRIVE 0): slower edges ring less on long
+//     jumper wires, the most likely reason fast speeds fail. Software only, no wiring change;
+//   * restarts the screen before every speed / drive change, so a failed speed cannot leave it
+//     stuck, and makes LovyanGFX re-send the drawing window after every restart (1.0 bug).
 //   * GPIO10 (microSD card chip select, shares MOSI/SCK with the screen) is held HIGH so a
 //     connected card ignores the screen traffic.
 //
@@ -18,7 +21,9 @@
 //   b blink   w wink   h happy   s surprised   d sad   z sleep / wake   n normal
 //   4 look left   6 look right   8 look up   2 look down   5 look ahead
 //   m idle animation on/off   x restart the screen   ?  this help
-//   speed 10   change the SPI speed in MHz (1..40); the whole face is redrawn at the new speed
+//   speed 4    restart the screen and redraw at 4 MHz (1..40). Try 2, 4, 6, 8 ... and keep the
+//              fastest speed where the face redraws cleanly; if it breaks, go back one step.
+//   drive 0    edge strength of the screen pins: 0 gentlest .. 3 strongest (2 = ESP32 default)
 // BOOT button on the ESP32 board: poke - surprised, then happy (wakes it up if asleep).
 //
 // Power order: USB first, then the battery, then press RST/EN on the ESP32.
@@ -27,20 +32,30 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <math.h>
+#include "driver/gpio.h"
 
 // ---------------- settings ----------------
 #define INIT_MHZ 1         // start-up speed (proven)
-#define ANIM_MHZ 10        // animation speed - not proven yet; fall back with "speed 4" / "speed 1"
+#define ANIM_MHZ 1         // animation speed (1 = proven); try faster ones with "speed N"
 #define ROTATION 3         // 3 = upright on this screen
 #define SWAP_RB 0          // 1 = red and blue swapped
 #define START_WAIT_MS 150  // datasheet minimum before Sleep Out is 120 ms after RESET
 #define POKE_PIN 0         // BOOT button on the ESP32 board (pressed = LOW); -1 = off
 #define SD_CS_PIN 10       // microSD chip select, held HIGH; -1 = leave alone
+#define PIN_DRIVE 0        // screen pin edge strength: 0 gentlest .. 3 strongest (2 = ESP32 default)
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
 // ---------------- screen (same as Robot face 6.0) ----------------
 class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
+ public:
+  // LovyanGFX remembers the last drawing window and skips re-sending it. After a RESET the chip
+  // has forgotten it, so make the library send the full window again next time.
+  void forgetWindow() {
+    _xsxe = ~0u;
+    _ysye = ~0u;
+  }
+
  protected:
   const uint8_t* getInitCommands(uint8_t listno) const override {
     static constexpr uint8_t waitFirst[] = {
@@ -99,6 +114,8 @@ class LGFX : public lgfx::LGFX_Device {
     }
     setPanel(&_panel);
   }
+
+  Panel_ILI9488_Timed* timedPanel() { return &_panel; }
 
   // New SPI speed for the next transfers (call outside startWrite/endWrite).
   void setSpeedMHz(int mhz) {
@@ -339,6 +356,7 @@ void drawRegion(const FaceGeo& g, Box b) {
 
 FaceGeo gDrawn;  // what is on the screen now
 int gSpeedMHz = ANIM_MHZ;
+int gDrive = PIN_DRIVE;
 
 void drawWholeFace(const Face& f) {
   uint32_t t0 = millis();
@@ -505,18 +523,43 @@ void printHelp() {
   Serial.println("Commands (type, then Enter):");
   Serial.println("  b blink   w wink   h happy   s surprised   d sad   z sleep/wake   n normal");
   Serial.println("  4 left   6 right   8 up   2 down   5 ahead   m idle on/off   x restart screen   ? help");
-  Serial.println("  speed 10   set the SPI speed in MHz (1..40)");
+  Serial.println("  speed 4   restart + redraw at 4 MHz (1..40)    drive 0   pin edge strength 0..3");
   Serial.println("BOOT button: poke");
 }
 
-void restartScreen() {
+// Edge strength of the screen's signal pins (SCK, MOSI, DC, CS).
+void applyDrive(int level) {
+  static const gpio_drive_cap_t kCaps[] = {GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_1, GPIO_DRIVE_CAP_2, GPIO_DRIVE_CAP_3};
+  const gpio_num_t pins[] = {GPIO_NUM_12, GPIO_NUM_11, GPIO_NUM_2, GPIO_NUM_47};
+  for (gpio_num_t p : pins) gpio_set_drive_capability(p, kCaps[level & 3]);
+}
+
+// Restarts the screen at INIT_MHZ, then returns to the animation speed.
+// fullClear = true: LovyanGFX init (RESET + start-up + clear to black, ~4 s at 1 MHz).
+// fullClear = false: RESET pulse + start-up without clearing (~0.6 s); the face is redrawn after.
+void restartScreen(bool fullClear) {
   tft.setSpeedMHz(INIT_MHZ);
+  tft.timedPanel()->forgetWindow();
   uint32_t t0 = millis();
-  bool ok = tft.init();  // RESET, 150 ms wait, start-up list, clear to black
+  bool ok;
+  if (fullClear) {
+    ok = tft.init();
+  } else {
+    pinMode(1, OUTPUT);
+    digitalWrite(1, LOW);  // RESET
+    delay(20);
+    digitalWrite(1, HIGH);
+    delay(150);                         // datasheet: no Sleep Out within 120 ms of RESET
+    ok = tft.init_without_reset(false);  // start-up list (waits 150 ms again), no clear
+  }
   tft.setRotation(ROTATION);
-  Serial.printf("screen start-up %s in %lu ms, size %d x %d\n", ok ? "ok" : "FAILED",
-                (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
+  tft.timedPanel()->forgetWindow();
   tft.setSpeedMHz(gSpeedMHz);
+  tft.startWrite();  // first transfer at the new speed: LovyanGFX sets its pins up again here
+  tft.endWrite();
+  applyDrive(gDrive);  // so the edge strength is applied after that
+  Serial.printf("screen restart %s in %lu ms (now %d MHz, drive %d)\n", ok ? "ok" : "FAILED",
+                (unsigned long)(millis() - t0), gSpeedMHz, gDrive);
 }
 
 void wake() {
@@ -537,8 +580,21 @@ void handleCommand(const String& line, uint32_t now) {
       return;
     }
     gSpeedMHz = mhz;
-    tft.setSpeedMHz(mhz);
-    Serial.printf("SPI speed now %d MHz - redrawing the whole face. Noisy or stuck? type  speed 4\n", mhz);
+    Serial.printf("speed %d MHz: restarting the screen, then redrawing the whole face\n", mhz);
+    restartScreen(false);
+    drawWholeFace(faceNow(now));
+    Serial.println("  clean face? try the next speed up.  broken / black / lines? go back one step.");
+    return;
+  }
+  if (s.startsWith("drive")) {
+    int level = s.substring(5).toInt();
+    if (level < 0 || level > 3 || s.substring(5).length() == 0) {
+      Serial.println("drive must be 0..3, e.g.  drive 0");
+      return;
+    }
+    gDrive = level;
+    Serial.printf("drive %d: restarting the screen, then redrawing the whole face\n", level);
+    restartScreen(false);
     drawWholeFace(faceNow(now));
     return;
   }
@@ -565,7 +621,7 @@ void handleCommand(const String& line, uint32_t now) {
         Serial.printf("idle animation %s\n", life.idle ? "on" : "off");
         break;
       case 'x':
-        restartScreen();
+        restartScreen(true);
         drawWholeFace(faceNow(now));
         break;
       case '?': printHelp(); break;
@@ -619,11 +675,11 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face animated 1.0 - ILI9488, start-up %d MHz, animation %d MHz, rotation %d\n", INIT_MHZ,
-                ANIM_MHZ, ROTATION);
+  Serial.printf("Robot face animated 1.1 - ILI9488, start-up %d MHz, animation %d MHz, drive %d, rotation %d\n",
+                INIT_MHZ, ANIM_MHZ, PIN_DRIVE, ROTATION);
   randomSeed(esp_random());
 
-  restartScreen();  // starts at INIT_MHZ, then switches to ANIM_MHZ
+  restartScreen(true);  // starts at INIT_MHZ, then switches to ANIM_MHZ
   uint32_t now = millis();
   life.lastMs = now;
   life.nextBlink = now + 1500;
@@ -635,6 +691,8 @@ void setup() {
   drawRegion(gDrawn, gDrawn.eyeBox[0]);
   Serial.printf("one eye redraw: %lu ms\n", (unsigned long)(millis() - t0));
   printHelp();
+  Serial.println("To make it smoother, type  speed 2  then  speed 4 ,  speed 6 ,  speed 8 ... one at a time.");
+  Serial.println("Keep the fastest speed where the whole face redraws cleanly. If one breaks, go back a step.");
 }
 
 void loop() {
