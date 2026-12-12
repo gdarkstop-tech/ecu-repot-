@@ -154,6 +154,38 @@ compile time with a message.
 - The sketch sets the orientation byte to `0xB8`. This is the orientation proven with LovyanGFX
   (rotation 3). TFT_eSPI's own landscape rotations are a mirror image of it on this screen.
 
+**Result:** on the PC where it was run, the screen turned black and nothing more appeared. The
+Serial log of that run was not captured, so it is not known whether the ESP32 finished every step.
+
+### Working setup (2026-12-12)
+
+5.3 ran every step on the ESP32 (Serial log), and the full smooth face appeared at the end, upright
+and in the right colours. These settings are now used in
+[`Robot_Face_LGFX`](../firmware/arduino_tests/Robot_Face_LGFX/Robot_Face_LGFX.ino) 6.0, which only
+draws the face:
+
+| Setting | Value |
+|---|---|
+| Chip | ILI9488 (ID `548066`) |
+| Library | LovyanGFX 1.3.1 |
+| Bus | SPI2, 1 MHz, mode 0, DMA off |
+| Pins | SCK 12, MOSI 11, DC 2, CS 47, RESET 1; MISO not used |
+| Start-up | 150 ms wait after RESET before the start-up list, plus a second Sleep Out / Display On |
+| Orientation | Rotation 3 (MADCTL `0xB8`), BGR |
+| Colour | 18-bit (`COLMOD 0x66`). The face is sent as 24-bit RGB in 10-row strips. |
+| Power order | USB first, then the battery, then press RST/EN, so the sketch starts with the screen powered |
+
+**Still open:**
+
+- 5.1 and 5.2 stopped taking new drawings after the squares. The cause is not known.
+- 5.3 includes a RESET and restart before the face, and its answers to steps 2, 4 and 5 have not
+  been reported yet.
+- Two things changed before the run that worked: the PC and board settings, and the power order
+  (USB, then battery, then RST).
+- [`Screen_Stuck_Test`](../firmware/arduino_tests/Screen_Stuck_Test/Screen_Stuck_Test.ino) keeps
+  the 5.3 diagnostic in case the problem comes back.
+- Speeds above 1 MHz have not been tested with these settings.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)

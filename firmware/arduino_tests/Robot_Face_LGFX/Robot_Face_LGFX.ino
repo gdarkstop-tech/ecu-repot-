@@ -1,29 +1,17 @@
-// Robot face 5.3 (LovyanGFX + ILI9488) - screen stuck test, then the face.
-// ESP32-S3 N16R8, Arduino IDE. Needs the LovyanGFX library (Library Manager: "LovyanGFX").
+// Robot face 6.0 (LovyanGFX + ILI9488) - the full 480 x 320 face on the 3.5" SPI screen.
+// ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
-// What we know (confirmed on the hardware):
-//   * The chip is an ILI9488 (ID 548066).
-//   * Waiting 150 ms after RESET before Sleep Out fixed the white screen (5.0): black + 5 squares
-//     appear, the right way up in rotation 3.
-//   * 5.1 and 5.2: the ESP32 sends everything at full speed (Serial log), but after the squares
-//     the screen keeps showing them and ignores new drawings. In 5.2 a RESET + restart before the
-//     face did not help either.
-// What 5.3 checks, one big visible step at a time:
-//   After a RESET pulse with nothing else sent, a working ILI9488 turns WHITE (datasheet: reset
-//   blanks the display and puts it to sleep). So:
-//     STEP 2 white?  -> the RESET wire reaches the chip (check while everything works)
-//     STEP 4 red?    -> drawing still works after the squares
-//     STEP 5 white?  -> the chip still reacts to RESET after it got stuck
-//   If STEP 5 stays on the squares, the chip itself has stopped (power or a frozen chip), not
-//   just the data link. If STEP 5 goes white, the chip is alive and only the data link is stuck.
+// This is the clean version of the test that drew the face on 2026-12-12 (5.3, step 6).
+// It only starts the screen and draws the face, with exactly the settings that worked:
+//   * chip ILI9488 (ID 548066), SPI2, 1 MHz, SPI mode 0, DMA off, rotation 3 (upright here);
+//   * 150 ms wait after RESET before the start-up list, plus a second Sleep Out / Display On
+//     (the ILI9488 datasheet forbids Sleep Out within 120 ms of RESET; LovyanGFX waits 64 ms);
+//   * pins: SCK 12, MOSI 11, DC 2, CS 47, RESET 1 (MISO not used).
+// The screen shows black while it starts (about 4 s at 1 MHz), then the face is drawn from top
+// to bottom (about 4 s) and stays.
 //
-// What you should see (the Serial Monitor at 115200 prints each step as it starts):
-//   STEP 1  black, filling from top to bottom (about 4 s)
-//   STEP 2  RESET, nothing else sent for 5 s  -> WHITE
-//   STEP 3  black again, then the 5 squares (3 s)
-//   STEP 4  a RED band across the middle (4 s)
-//   STEP 5  RESET, nothing else sent for 5 s  -> WHITE
-//   STEP 6  black again, then the smooth face drawn from top to bottom - it stays
+// Power order: USB first, then the battery, then press RST/EN on the ESP32, so the sketch starts
+// with the screen powered.
 //
 // Safety: motor driver inputs, servo and speaker amplifier are held OFF (pins LOW).
 
@@ -31,12 +19,12 @@
 #include <LovyanGFX.hpp>
 #include <math.h>
 
-// ---------------- settings ----------------
-#define SPI_MHZ 1         // the speed that drew correct shapes; raise it only after the face works
-#define ROTATION 3        // 3 = upright here (1 was upside down). Face upside down? change to 1.
-#define SWAP_RB 0         // 1 = red and blue swapped (pink cheeks look blue)
-#define STRIP_ROWS 10     // big areas are sent in strips of 10 rows
-#define START_WAIT_MS 150 // datasheet minimum before Sleep Out is 120 ms after RESET
+// ---------------- settings (all proven on the hardware) ----------------
+#define SPI_MHZ 1          // raise only after testing a higher speed
+#define ROTATION 3         // 3 = upright on this screen
+#define SWAP_RB 0          // 1 = red and blue swapped
+#define STRIP_ROWS 10      // the face is sent in strips of 10 rows
+#define START_WAIT_MS 150  // datasheet minimum before Sleep Out is 120 ms after RESET
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -44,14 +32,6 @@ const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo
 // LovyanGFX's init() runs getInitCommands(0), (1), (2)... until one returns nullptr.
 // List 0 only waits, list 1 is LovyanGFX's own ILI9488 list (unchanged), list 2 wakes again.
 class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
- public:
-  // LovyanGFX remembers the last drawing window and skips re-sending it. After a RESET the chip
-  // has forgotten it, so make the library send the full window again next time.
-  void forgetWindow() {
-    _xsxe = ~0u;
-    _ysye = ~0u;
-  }
-
  protected:
   const uint8_t* getInitCommands(uint8_t listno) const override {
     static constexpr uint8_t waitFirst[] = {
@@ -70,7 +50,6 @@ class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
   }
 };
 
-// ---------------- screen: same bus settings as the test that drew correct shapes ----------------
 class LGFX : public lgfx::LGFX_Device {
   Panel_ILI9488_Timed _panel;
   lgfx::Bus_SPI _bus;
@@ -85,11 +64,11 @@ class LGFX : public lgfx::LGFX_Device {
       b.freq_read = SPI_MHZ * 1000000;
       b.spi_3wire = false;
       b.use_lock = true;
-      b.dma_channel = 0;  // DMA OFF: pictures go out like the fills that worked (5.0 used DMA)
-      b.pin_sclk = 12;  // SCK
-      b.pin_mosi = 11;  // SDI / MOSI
-      b.pin_miso = -1;  // not used: this sketch never reads from the screen
-      b.pin_dc = 2;     // DC / RS
+      b.dma_channel = 0;  // DMA off (proven)
+      b.pin_sclk = 12;    // SCK
+      b.pin_mosi = 11;    // SDI / MOSI
+      b.pin_miso = -1;    // not used
+      b.pin_dc = 2;       // DC / RS
       _bus.config(b);
       _panel.setBus(&_bus);
     }
@@ -111,11 +90,9 @@ class LGFX : public lgfx::LGFX_Device {
     }
     setPanel(&_panel);
   }
-  Panel_ILI9488_Timed* timedPanel() { return &_panel; }
 };
 
 LGFX tft;
-Panel_ILI9488_Timed* gPanel = nullptr;  // set in setup()
 
 // ===== face renderer (plain C++, no Arduino calls) =====
 // Draws the face into one row of 480 RGB pixels (3 bytes each). Shapes are signed distance
@@ -222,36 +199,8 @@ void renderFaceRow(int row, uint8_t* out, bool turn180, bool mirror) {
 }
 // ===== end of face renderer =====
 
-// ---------------- stages ----------------
-
-uint32_t col(uint8_t r, uint8_t g, uint8_t b) {
-  return SWAP_RB ? tft.color888(b, g, r) : tft.color888(r, g, b);
-}
-
-// Filled rectangle, sent in strips of STRIP_ROWS rows.
-void rectF(int x, int y, int w, int h, uint32_t c) {
-  for (int yy = y; yy < y + h; yy += STRIP_ROWS) {
-    int rows = (y + h - yy) < STRIP_ROWS ? (y + h - yy) : STRIP_ROWS;
-    tft.fillRect(x, yy, w, rows, c);
-  }
-}
-
-void stage1Squares() {
-  Serial.println("          squares: WHITE top-left, YELLOW top-right, CYAN bottom-left, MAGENTA bottom-right, ORANGE centre");
-  const int s = 64, m = 16;
-  uint32_t t0 = millis();
-  rectF(0, 0, kW, kH, col(0, 0, 0));
-  rectF(m, m, s, s, col(255, 255, 255));
-  rectF(kW - m - s, m, s, s, col(255, 255, 0));
-  rectF(m, kH - m - s, s, s, col(0, 255, 255));
-  rectF(kW - m - s, kH - m - s, s, s, col(255, 0, 255));
-  rectF((kW - s) / 2, (kH - s) / 2, s, s, col(255, 160, 0));
-  Serial.printf("          squares drawn in %lu ms\n", (unsigned long)(millis() - t0));
-  delay(3000);
-}
-
-void stage3SmoothFace() {
-  uint32_t t0 = millis();
+// Sends the face in strips of STRIP_ROWS rows, 24-bit colour (the panel keeps 18 bits).
+void drawFace() {
   static uint8_t raw[kW * 3];
   static lgfx::rgb888_t strip[kW * STRIP_ROWS];
   for (int y0 = 0; y0 < kH; y0 += STRIP_ROWS) {
@@ -264,31 +213,6 @@ void stage3SmoothFace() {
     }
     tft.pushImage(0, y0, kW, STRIP_ROWS, strip);
   }
-  Serial.printf("          smooth face drawn in %lu ms\n", (unsigned long)(millis() - t0));
-}
-
-uint32_t gStart = 0;
-void stepLine(const char* text) {
-  Serial.printf("[%5.1f s] %s\n", (millis() - gStart) / 1000.0f, text);
-}
-
-// RESET pulse, then send NOTHING for holdMs. A working ILI9488 turns white.
-void resetAndHold(uint32_t holdMs) {
-  pinMode(1, OUTPUT);
-  digitalWrite(1, LOW);
-  delay(20);
-  digitalWrite(1, HIGH);
-  delay(holdMs);
-}
-
-// Full start-up again (RESET, 150 ms wait, start-up list, clear to black).
-void restartScreen() {
-  uint32_t t0 = millis();
-  gPanel->forgetWindow();
-  bool ok = tft.init();
-  tft.setRotation(ROTATION);
-  gPanel->forgetWindow();
-  Serial.printf("          restart %s in %lu ms\n", ok ? "ok" : "FAILED", (unsigned long)(millis() - t0));
 }
 
 void setup() {
@@ -299,40 +223,17 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face 5.3 - screen stuck test, ILI9488, DMA off, SPI2, %d MHz, rotation %d\n", SPI_MHZ,
-                ROTATION);
-  gPanel = tft.timedPanel();
-  gStart = millis();
+  Serial.printf("Robot face 6.0 - ILI9488, SPI2, %d MHz, DMA off, rotation %d\n", SPI_MHZ, ROTATION);
 
-  stepLine("STEP 1: start-up -> the screen turns BLACK from top to bottom (about 4 s)");
-  restartScreen();
-  delay(2000);
+  uint32_t t0 = millis();
+  bool ok = tft.init();  // RESET, 150 ms wait, start-up list, clear to black
+  tft.setRotation(ROTATION);
+  Serial.printf("screen start-up %s in %lu ms, size %d x %d\n", ok ? "ok" : "FAILED",
+                (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
 
-  stepLine("STEP 2: RESET, nothing else sent for 5 s -> the screen should turn WHITE");
-  resetAndHold(5000);
-
-  stepLine("STEP 3: start-up again -> BLACK, then the 5 squares (3 s)");
-  restartScreen();
-  stage1Squares();
-
-  stepLine("STEP 4: a RED band across the middle (4 s) - does it appear over the squares?");
-  {
-    uint32_t t0 = millis();
-    rectF(0, 120, kW, 80, col(255, 0, 0));
-    Serial.printf("          red band sent in %lu ms\n", (unsigned long)(millis() - t0));
-  }
-  delay(4000);
-
-  stepLine("STEP 5: RESET, nothing else sent for 5 s -> WHITE again, or do the squares stay?");
-  resetAndHold(5000);
-
-  stepLine("STEP 6: start-up again -> BLACK, then the smooth face from top to bottom (stays)");
-  restartScreen();
-  stage3SmoothFace();
-
-  stepLine("Done.");
-  Serial.println("Tell Claude yes or no for each, plus this Serial text:");
-  Serial.println("  STEP 2 white?   STEP 4 red band?   STEP 5 white?   STEP 6 face?");
+  t0 = millis();
+  drawFace();
+  Serial.printf("face drawn in %lu ms - it stays on the screen\n", (unsigned long)(millis() - t0));
 }
 
 void loop() { delay(1000); }
