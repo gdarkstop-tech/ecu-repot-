@@ -334,3 +334,22 @@ boot (white flash, mint fill, then the face).
 
 **Next wiring test:** power the screen's VCC from the ESP32's **3V3** pin instead of the LM2596, with a
 short, direct GND. This puts the screen and the ESP32 on the same supply.
+
+**Result of flat 1.2:** the best run so far (smooth, fast animation, with a small pause at each
+minute restart), but lines still appeared after a long time. VCC from the ESP32's 3V3 did not power
+the screen, so it stays on the battery and LM2596.
+
+**Flat 1.3:**
+
+- Every 2 s it re-sends **all** of LovyanGFX's ILI9488 start-up settings (power control, VCOM,
+  frame rate, inversion, display function, entry mode, adjust control 3, MADCTL/COLMOD, normal mode,
+  idle off, inversion off, display on). The values are the same, so nothing visible changes. This
+  repairs a corrupted register, which repainting cannot.
+- The full restart (the ~4 s pause) runs every 2 minutes instead of every minute.
+
+**Cheap hardware steps that keep the LM2596:**
+
+- A 100 µF capacitor and a 0.1 µF capacitor across the screen's VCC and GND pins.
+- Keep the LM2596 module (its coil gives off noise) away from the screen's signal wires.
+- A short, direct GND wire between the screen and the ESP32.
+- A 47–100 Ω resistor on SCK at the ESP32 end.

@@ -1,4 +1,4 @@
-// Robot face - flat 1.2 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
+// Robot face - flat 1.3 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
 // around, changes expression and reacts to the Serial Monitor and to the BOOT button.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
@@ -20,6 +20,11 @@
 //   white flash, mint fill from top to bottom (~4 s), then the face. A screen that stayed white
 //   is retried at the next restart. This keeps the face usable; the cause (bits corrupted on
 //   the wires) is still there.
+// 1.3: 1.2 ran best so far (smooth, fast), but lines still came after a long time, and the
+//   minute restart is a short freeze. A corrupted byte can also land in one of the screen's
+//   settings (voltages, timing), which repainting cannot fix. So every 2 s ALL the start-up
+//   settings are sent again with the same values (invisible), and the full restart only runs
+//   every 2 minutes.
 // Screen settings are the proven ones: ILI9488, SPI2, 1 MHz, mode 0, DMA off, rotation 3,
 // 150 ms wait after RESET + a second wake-up; pins SCK 12, MOSI 11, DC 2, CS 47, RESET 1.
 //
@@ -47,8 +52,8 @@
 #define HEAL 1             // 1 = repaint a band every HEAL_EVERY_MS and re-send settings
 #define HEAL_BAND_ROWS 4
 #define HEAL_EVERY_MS 300
-#define REASSERT_EVERY_MS 5000
-#define AUTO_RESTART_MS 60000  // restart the screen + repaint the whole face this often; 0 = off
+#define REASSERT_EVERY_MS 2000    // all screen settings sent again this often (invisible)
+#define AUTO_RESTART_MS 120000    // full restart + repaint this often (a ~4 s pause); 0 = off
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -374,17 +379,32 @@ void healStep(uint32_t now) {
   band = (band + 1) % (kH / HEAL_BAND_ROWS);
 }
 
-// Sends the screen's settings again, in case a corrupted byte changed one of them.
+// Sends all the screen's settings again (same values as LovyanGFX 1.3.1's ILI9488 start-up list),
+// in case a corrupted byte changed one of them. Nothing changes on the screen.
 void reassertSettings(uint32_t now) {
   static uint32_t last = 0;
   if (now - last < REASSERT_EVERY_MS) return;
   last = now;
+  static const uint8_t kSettings[] = {
+      0xC0, 2, 0x17, 0x15,              // power control 1
+      0xC1, 1, 0x41,                    // power control 2
+      0xC5, 3, 0x00, 0x12, 0x80,        // VCOM
+      0xB1, 1, 0xA0,                    // frame rate
+      0xB4, 1, 0x02,                    // inversion control
+      0xB6, 3, 0x02, 0x22, 0x3B,        // display function control
+      0xB7, 1, 0xC6,                    // entry mode
+      0xF7, 4, 0xA9, 0x51, 0x2C, 0x82,  // adjust control 3
+      0x13, 0,                          // normal display mode on
+      0x38, 0,                          // idle mode off
+      0x20, 0,                          // inversion off
+      0x29, 0,                          // display on
+  };
   tft.setRotation(ROTATION);  // orientation (MADCTL) and colour format (COLMOD)
   tft.startWrite();
-  tft.writeCommand(0x13);  // normal display mode on
-  tft.writeCommand(0x38);  // idle mode off
-  tft.writeCommand(0x20);  // inversion off
-  tft.writeCommand(0x29);  // display on
+  for (size_t i = 0; i < sizeof(kSettings);) {
+    tft.writeCommand(kSettings[i++]);
+    for (uint8_t n = kSettings[i++]; n > 0; n--) tft.writeData(kSettings[i++]);
+  }
   tft.endWrite();
 }
 
@@ -658,7 +678,7 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face flat 1.2 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
+  Serial.printf("Robot face flat 1.3 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
                 ROTATION);
   randomSeed(esp_random());
   for (int i = 0; i < P_COUNT; i++) gColour[i] = tft.color888(kPalette[i][0], kPalette[i][1], kPalette[i][2]);
