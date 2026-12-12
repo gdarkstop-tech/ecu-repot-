@@ -1,4 +1,4 @@
-// Robot face - animated 1.1 (LovyanGFX + ILI9488). Blinks, looks around, changes expression,
+// Robot face - animated 1.2 (LovyanGFX + ILI9488). Blinks, looks around, changes expression,
 // and reacts to the Serial Monitor and to the BOOT button on the ESP32 board.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
@@ -16,11 +16,22 @@
 //     stuck, and makes LovyanGFX re-send the drawing window after every restart (1.0 bug).
 //   * GPIO10 (microSD card chip select, shares MOSI/SCK with the screen) is held HIGH so a
 //     connected card ignores the screen traffic.
+// 1.1 photos: the face drew, then some eye updates arrived scrambled - an eye box full of stripes
+// (pixel data corrupted on the wires) and slanted copies of eyes (a corrupted drawing-window
+// command, repeated because LovyanGFX skips re-sending a window it thinks is unchanged).
+// So 1.2 adds self-healing (HEAL 1) and goes back to the ESP32's default pin strength (drive 2,
+// as in every run that drew the face cleanly):
+//   * the drawing window is re-sent before every block, so one bad command cannot repeat;
+//   * a thin band of the face is redrawn every 250 ms, top to bottom, so any damage is repaired
+//     within ~20 s (the band has the same content, so a clean screen does not change);
+//   * every 5 s the screen's settings (orientation, colour format, normal mode, display on) are
+//     sent again, in case a corrupted byte changed one of them.
+// This hides the damage; the cause (bits lost on the wires) is still there.
 //
 // Serial Monitor (115200, "Newline" or "Both NL & CR"), type a letter then Enter:
 //   b blink   w wink   h happy   s surprised   d sad   z sleep / wake   n normal
 //   4 look left   6 look right   8 look up   2 look down   5 look ahead
-//   m idle animation on/off   x restart the screen   ?  this help
+//   m idle animation on/off   f redraw the whole face   x restart the screen   ?  this help
 //   speed 4    restart the screen and redraw at 4 MHz (1..40). Try 2, 4, 6, 8 ... and keep the
 //              fastest speed where the face redraws cleanly; if it breaks, go back one step.
 //   drive 0    edge strength of the screen pins: 0 gentlest .. 3 strongest (2 = ESP32 default)
@@ -42,7 +53,11 @@
 #define START_WAIT_MS 150  // datasheet minimum before Sleep Out is 120 ms after RESET
 #define POKE_PIN 0         // BOOT button on the ESP32 board (pressed = LOW); -1 = off
 #define SD_CS_PIN 10       // microSD chip select, held HIGH; -1 = leave alone
-#define PIN_DRIVE 0        // screen pin edge strength: 0 gentlest .. 3 strongest (2 = ESP32 default)
+#define PIN_DRIVE 2        // screen pin edge strength: 0 gentlest .. 3 strongest (2 = ESP32 default)
+#define HEAL 1             // 1 = self-healing on (see the top of this file)
+#define HEAL_BAND_ROWS 4   // rows redrawn per healing step
+#define HEAL_EVERY_MS 250  // one healing step this often (whole screen every ~20 s)
+#define REASSERT_EVERY_MS 5000  // screen settings sent again this often
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -350,6 +365,7 @@ void drawRegion(const FaceGeo& g, Box b) {
         gStrip[r * w + i] = SWAP_RB ? lgfx::rgb888_t(B, G, R) : lgfx::rgb888_t(R, G, B);
       }
     }
+    tft.timedPanel()->forgetWindow();  // always send the drawing window: a bad one cannot repeat
     tft.pushImage(b.x0, y, w, rows, gStrip);
   }
 }
@@ -517,12 +533,40 @@ Face faceNow(uint32_t now) {
   return f;
 }
 
+// ---------------- self-healing ----------------
+
+// Redraws one thin band of the face per call, top to bottom, with what should be on the screen.
+void healStep(uint32_t now) {
+  static uint32_t last = 0;
+  static int band = 0;
+  if (now - last < HEAL_EVERY_MS) return;
+  last = now;
+  int y0 = band * HEAL_BAND_ROWS;
+  drawRegion(gDrawn, {0, y0, kW, y0 + HEAL_BAND_ROWS});
+  band = (band + 1) % (kH / HEAL_BAND_ROWS);
+}
+
+// Sends the screen's settings again, in case a corrupted byte changed one of them.
+void reassertSettings(uint32_t now) {
+  static uint32_t last = 0;
+  if (now - last < REASSERT_EVERY_MS) return;
+  last = now;
+  tft.setRotation(ROTATION);  // orientation (MADCTL) and colour format (COLMOD)
+  tft.startWrite();
+  tft.writeCommand(0x13);  // normal display mode on
+  tft.writeCommand(0x38);  // idle mode off
+  tft.writeCommand(0x20);  // inversion off
+  tft.writeCommand(0x29);  // display on
+  tft.endWrite();
+  tft.timedPanel()->forgetWindow();
+}
+
 // ---------------- input: Serial Monitor and the BOOT button ----------------
 
 void printHelp() {
   Serial.println("Commands (type, then Enter):");
   Serial.println("  b blink   w wink   h happy   s surprised   d sad   z sleep/wake   n normal");
-  Serial.println("  4 left   6 right   8 up   2 down   5 ahead   m idle on/off   x restart screen   ? help");
+  Serial.println("  4 left   6 right   8 up   2 down   5 ahead   m idle on/off   f redraw   x restart   ? help");
   Serial.println("  speed 4   restart + redraw at 4 MHz (1..40)    drive 0   pin edge strength 0..3");
   Serial.println("BOOT button: poke");
 }
@@ -624,6 +668,7 @@ void handleCommand(const String& line, uint32_t now) {
         restartScreen(true);
         drawWholeFace(faceNow(now));
         break;
+      case 'f': drawWholeFace(gDrawn.f); break;
       case '?': printHelp(); break;
       default: break;
     }
@@ -675,7 +720,7 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face animated 1.1 - ILI9488, start-up %d MHz, animation %d MHz, drive %d, rotation %d\n",
+  Serial.printf("Robot face animated 1.2 - ILI9488, start-up %d MHz, animation %d MHz, drive %d, rotation %d\n",
                 INIT_MHZ, ANIM_MHZ, PIN_DRIVE, ROTATION);
   randomSeed(esp_random());
 
@@ -702,5 +747,9 @@ void loop() {
   updateLife(now);
   Face f = faceNow(now);
   showFace(f);
+  if (HEAL) {
+    healStep(now);
+    reassertSettings(now);
+  }
   delay(4);
 }

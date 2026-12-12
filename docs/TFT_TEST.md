@@ -231,6 +231,28 @@ at the top.
 4. Fixes a 1.0 bug: after a RESET, LovyanGFX could skip re-sending the drawing window, which the
    restarted chip has forgotten. The cached window is now cleared after every restart.
 
+**Result of animated 1.1** (photos; the speed and drive used were not reported): the face drew and
+animated, but some updates arrived scrambled.
+
+- **An eye box full of stripes:** pixel data was corrupted inside a correct window.
+- **Slanted copies of eyes and a striped band between them:** a corrupted drawing-window command,
+  repeated by LovyanGFX's window cache.
+- **Conclusion:** bits are being lost or added on the wires between the ESP32 and the screen. This
+  is also the most likely cause of the earlier "stops taking drawings" behaviour.
+- **Not known yet:** the cause. Candidates are ringing on long wires, crosstalk in the wire bundle,
+  or noise or a ground loop from the LM2596 switching regulator that powers the screen.
+
+**Animated 1.2** adds self-healing and returns to the default pin strength (drive 2), which every
+clean run used:
+
+1. The drawing window is re-sent before every block.
+2. A 4-row band of the face is redrawn every 250 ms, so the whole screen is repaired every ~20 s.
+3. Orientation, colour format, normal mode and display-on are re-sent every 5 s.
+
+This hides the damage; it does not remove the cause. Wiring changes to try are listed in the chat
+(screen power from the ESP32's 5 V, a shorter SCK wire, a series resistor on SCK). None has been made
+yet.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
