@@ -322,3 +322,15 @@ lines and froze, getting worse over time.
 
 **Flat 1.1** adds a stop-gap. Every 60 s it pulses RESET, re-sends the start-up commands and
 repaints the whole face: a short white flash, then about 4 s of repainting.
+
+**Result of flat 1.1:** the user reported that the ESP32 board's 5 V pin gives no power, so the
+screen stays on the battery and LM2596. The lines remained, and the screen then turned white.
+
+- The quick restart used in 1.1 (a RESET pulse plus the start-up list without the library's own
+  reset) had never been proven, and is the likely cause of the white screen.
+
+**Flat 1.2** uses the full start-up for the minute restart: the same `tft.init()` that works at every
+boot (white flash, mint fill, then the face).
+
+**Next wiring test:** power the screen's VCC from the ESP32's **3V3** pin instead of the LM2596, with a
+short, direct GND. This puts the screen and the ESP32 on the same supply.
