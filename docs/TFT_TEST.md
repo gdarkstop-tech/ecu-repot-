@@ -353,3 +353,19 @@ the screen, so it stays on the battery and LM2596.
 - Keep the LM2596 module (its coil gives off noise) away from the screen's signal wires.
 - A short, direct GND wire between the screen and the ESP32.
 - A 47–100 Ω resistor on SCK at the ESP32 end.
+
+**Result of flat 1.3:** the lines still came after a long time.
+
+- Every software protection is now in place: changed pixels only, a chip-select pulse and a fresh
+  window per run, band repaint, all settings re-sent every 2 s, and a full restart every 2 min.
+- **Conclusion:** the remaining cause is electrical.
+
+**Flat 1.4** adds `drive N` (0–3) to set the strength of the signal pins (SCK, MOSI, DC, CS, RESET)
+at run time. Gentler edges ring less on long wires.
+
+**Hardware steps, in order:**
+
+1. A capacitor (100–470 µF, plus 0.1 µF if available) across the screen's VCC and GND.
+2. The LM2596 moved away from the screen wires, with a short, direct common GND.
+3. Short wires, and no loose breadboard contacts.
+4. A 47–100 Ω resistor in SCK at the ESP32 end.

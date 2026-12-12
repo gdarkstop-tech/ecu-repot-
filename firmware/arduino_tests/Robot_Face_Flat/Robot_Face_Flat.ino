@@ -1,4 +1,4 @@
-// Robot face - flat 1.3 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
+// Robot face - flat 1.4 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
 // around, changes expression and reacts to the Serial Monitor and to the BOOT button.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
@@ -25,6 +25,9 @@
 //   settings (voltages, timing), which repainting cannot fix. So every 2 s ALL the start-up
 //   settings are sent again with the same values (invisible), and the full restart only runs
 //   every 2 minutes.
+// 1.4: lines still came with 1.3. Adds "drive N" to test how hard the ESP32 drives the screen's
+//   signal pins (0 gentlest .. 3 strongest, 2 = ESP32 default) without re-uploading. On long
+//   wires, strong edges can ring and add false clock pulses; gentler edges ring less.
 // Screen settings are the proven ones: ILI9488, SPI2, 1 MHz, mode 0, DMA off, rotation 3,
 // 150 ms wait after RESET + a second wake-up; pins SCK 12, MOSI 11, DC 2, CS 47, RESET 1.
 //
@@ -33,6 +36,7 @@
 //   4 look left   6 look right   8 look up   2 down   5 ahead   m idle animation on/off
 //   f repaint the whole face   x restart the screen   ? help
 //   speed 2    restart the screen at 2 MHz (1..40) - only after 1 MHz looks clean
+//   drive 0    signal pin strength 0..3 (2 = default); the screen restarts with it
 // BOOT button on the ESP32 board: poke - surprised, then happy (wakes it up if asleep).
 //
 // Power order: USB first, then the battery, then press RST/EN on the ESP32.
@@ -41,6 +45,7 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <math.h>
+#include "driver/gpio.h"
 
 // ---------------- settings ----------------
 #define INIT_MHZ 1         // start-up speed (proven)
@@ -286,6 +291,7 @@ class LGFX : public lgfx::LGFX_Device {
 LGFX tft;
 uint32_t gColour[P_COUNT];  // palette in the library's colour format
 int gSpeedMHz = ANIM_MHZ;
+int gDrive = 2;                // signal pin strength 0..3 (2 = ESP32 default)
 FaceModel gShown = kOpenFace;  // what is on the screen now
 
 // ---------------- painting ----------------
@@ -408,16 +414,27 @@ void reassertSettings(uint32_t now) {
   tft.endWrite();
 }
 
+// Strength of the screen's signal pins (SCK, MOSI, DC, CS, RESET).
+void applyDrive(int level) {
+  static const gpio_drive_cap_t kCaps[] = {GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_1, GPIO_DRIVE_CAP_2, GPIO_DRIVE_CAP_3};
+  const gpio_num_t pins[] = {GPIO_NUM_12, GPIO_NUM_11, GPIO_NUM_2, GPIO_NUM_47, GPIO_NUM_1};
+  for (gpio_num_t p : pins) gpio_set_drive_capability(p, kCaps[level & 3]);
+}
+
 // Restart: RESET, 150 ms wait, start-up list, clear to the background colour (~4 s at 1 MHz).
 void restartScreen() {
   tft.setSpeedMHz(INIT_MHZ);
+  applyDrive(gDrive);
   uint32_t t0 = millis();
   tft.setBaseColor(gColour[P_BG]);  // the start-up clear paints mint directly
   bool ok = tft.init();
   tft.setRotation(ROTATION);
   tft.setSpeedMHz(gSpeedMHz);
-  Serial.printf("screen start-up %s in %lu ms, size %d x %d\n", ok ? "ok" : "FAILED",
-                (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
+  tft.startWrite();  // first transfer at the new speed (the library sets its pins up again)
+  tft.endWrite();
+  applyDrive(gDrive);
+  Serial.printf("screen start-up %s in %lu ms, %d MHz, drive %d\n", ok ? "ok" : "FAILED",
+                (unsigned long)(millis() - t0), gSpeedMHz, gDrive);
 }
 
 // Full restart (the proven start-up used at every boot), then the face on the mint screen.
@@ -570,7 +587,7 @@ void printHelp() {
   Serial.println("Commands (type, then Enter):");
   Serial.println("  b blink   w wink   h happy   s surprised   d sad   z sleep/wake   n normal");
   Serial.println("  4 left   6 right   8 up   2 down   5 ahead   m idle on/off   f repaint   x restart   ? help");
-  Serial.println("  speed 2   restart the screen at 2 MHz (1..40)");
+  Serial.println("  speed 2   restart the screen at 2 MHz (1..40)    drive 0   signal pin strength 0..3");
   Serial.println("BOOT button: poke");
 }
 
@@ -593,6 +610,20 @@ void handleCommand(const String& line, uint32_t now) {
     }
     gSpeedMHz = mhz;
     Serial.printf("speed %d MHz: restarting the screen and painting the face\n", mhz);
+    restartScreen();
+    paintFaceOnBackground(modelNow(now));
+    return;
+  }
+  if (s.startsWith("drive")) {
+    String arg = s.substring(5);
+    arg.trim();
+    int level = arg.toInt();
+    if (arg.length() != 1 || level < 0 || level > 3) {
+      Serial.println("drive must be 0..3, e.g.  drive 0");
+      return;
+    }
+    gDrive = level;
+    Serial.printf("drive %d: restarting the screen and painting the face\n", level);
     restartScreen();
     paintFaceOnBackground(modelNow(now));
     return;
@@ -678,7 +709,7 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face flat 1.3 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
+  Serial.printf("Robot face flat 1.4 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
                 ROTATION);
   randomSeed(esp_random());
   for (int i = 0; i < P_COUNT; i++) gColour[i] = tft.color888(kPalette[i][0], kPalette[i][1], kPalette[i][2]);
