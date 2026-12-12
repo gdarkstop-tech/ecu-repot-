@@ -104,6 +104,13 @@ separate CONFIRMED findings from ASSUMPTIONS.
     `drive N` restart the screen and redraw.
   - **Commands:** `b` `w` `h` `s` `d` `z` `n` · `4` `6` `8` `2` `5` (look) · `m` · `f` · `x` ·
     `?` · `speed N` · `drive N`. In the Serial Monitor, set the line ending to Newline.
+- `firmware/arduino_tests/Robot_Face_Flat/Robot_Face_Flat.ino`: flat 1.0, NOT YET TESTED.
+  - The simpler animated face I asked for after animated 1.2 still looked scrambled.
+  - Same screen settings as 6.0. Five flat colours, painted as single-colour runs (`fillRect`).
+  - Only pixels that change are sent. Every drawing window is preceded by a chip-select pulse and
+    always re-sent, so a bad bit can damage at most one run.
+  - Self-heals: a 4-row band every 300 ms, and the settings every 5 s.
+  - Same commands as the animated sketch, plus `f` (repaint).
 - `firmware/arduino_tests/Screen_Stuck_Test/Screen_Stuck_Test.ino`: version 5.3, a RESET/stuck
   diagnostic. Its last run drew the face at step 6.
 - `firmware/arduino_tests/Robot_Face_TFT_eSPI/`: the TFT_eSPI test sketch, `User_Setup_BMO.h`

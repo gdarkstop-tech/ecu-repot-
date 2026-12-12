@@ -276,3 +276,36 @@ Tools menu settings:
 
 Uploading the sketch replaces the robot firmware. Upload the robot firmware again from the laptop
 afterwards.
+
+### Flat-colour animated face
+
+Animated 1.2 still looked scrambled on the hardware. As requested, there is now a simpler animated
+face:
+[`Robot_Face_Flat`](../firmware/arduino_tests/Robot_Face_Flat/Robot_Face_Flat.ino). It uses the same
+proven screen settings as 6.0 (1 MHz, DMA off, rotation 3, timed start-up).
+
+**How it draws:**
+
+- Five flat colours, with no gradients or anti-aliasing.
+- The screen is painted as runs of one colour (`fillRect`).
+- When the face changes, only pixels whose colour changes are sent.
+- Every drawing window is preceded by a chip-select pulse and always re-sent, so a corrupted bit
+  can damage at most one run.
+- A 4-row band is repainted every 300 ms, and the settings are re-sent every 5 s.
+
+**Host checks:**
+
+- Over 33 steps, sending only changed pixels matched a full render exactly.
+- Data at 1 MHz:
+
+| What | Time |
+|---|---|
+| Face painted on the mint start-up screen | 0.44 s |
+| A whole blink (both eyes) | 0.6 s |
+| A glance (eyes jump 14 px) | 0.2 s |
+| An expression change | ~0.25 s |
+| A healing band | 50 ms |
+
+**Expressions:** happy, surprised, sad, wink and sleep. Closed eyes are drawn as curved lines.
+
+**Not yet run on the hardware.**
