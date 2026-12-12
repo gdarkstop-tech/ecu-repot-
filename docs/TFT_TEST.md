@@ -186,6 +186,35 @@ draws the face:
   the 5.3 diagnostic in case the problem comes back.
 - Speeds above 1 MHz have not been tested with these settings.
 
+### Animated face
+
+[`Robot_Face_Animated`](../firmware/arduino_tests/Robot_Face_Animated/Robot_Face_Animated.ino)
+uses the same screen settings as 6.0. It adds:
+
+- **Idle life:** random blinks (some double), glances, and a rare smile.
+- **Expressions:** happy (arc eyes, big smile), surprised (bigger eyes, "O" mouth), sad, wink and
+  sleep.
+- **Reactions:** to one-letter commands typed in the Serial Monitor, and to the board's BOOT button
+  (GPIO0), which acts as a "poke".
+
+**How it draws:**
+
+- Only the rectangles that change are redrawn: an eye (union of the old and new eye boxes), or the
+  mouth.
+- Over an 87-step sequence, a host simulation showed the partial redraws match a full redraw
+  exactly.
+- One blink frame is about 13,600 pixels: about 33 ms at 10 MHz, 82 ms at 4 MHz, or 326 ms at
+  1 MHz.
+
+**Speed:**
+
+- The screen starts at 1 MHz, then switches to 10 MHz for the animation.
+- 10 MHz has not been proven on this wiring yet. `speed N` in the Serial Monitor changes the speed
+  at run time and redraws the whole face, so a bad speed can be undone without re-uploading.
+
+**Precaution:** GPIO10 (the microSD chip select) is held high, so a connected card ignores the screen
+traffic.
+
 ## On another PC: Arduino IDE sketch
 
 [`firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino`](../firmware/arduino_tests/BMO_TFT_Test/BMO_TFT_Test.ino)
