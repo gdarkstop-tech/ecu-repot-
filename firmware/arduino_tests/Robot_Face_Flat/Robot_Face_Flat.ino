@@ -1,4 +1,4 @@
-// Robot face - flat 1.0 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
+// Robot face - flat 1.1 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
 // around, changes expression and reacts to the Serial Monitor and to the BOOT button.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
@@ -13,6 +13,10 @@
 //     between windows, so a corrupted bit can damage at most one short run;
 //   * a 4-row band of the face is repainted every 300 ms (whole screen every ~24 s) and the
 //     screen settings are re-sent every 5 s, so any damage repairs itself.
+// 1.1: on the hardware, 1.0 slowly filled with coloured lines and froze after a lot of movement.
+//   So every AUTO_RESTART_MS (60 s) the screen is restarted (RESET pulse, start-up commands) and
+//   the whole face is repainted: a short white flash, then ~4 s of repainting in the same
+//   colours. This keeps the face usable; the cause (bits corrupted on the wires) is still there.
 // Screen settings are the proven ones: ILI9488, SPI2, 1 MHz, mode 0, DMA off, rotation 3,
 // 150 ms wait after RESET + a second wake-up; pins SCK 12, MOSI 11, DC 2, CS 47, RESET 1.
 //
@@ -41,6 +45,7 @@
 #define HEAL_BAND_ROWS 4
 #define HEAL_EVERY_MS 300
 #define REASSERT_EVERY_MS 5000
+#define AUTO_RESTART_MS 60000  // restart the screen + repaint the whole face this often; 0 = off
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -392,6 +397,24 @@ void restartScreen() {
                 (unsigned long)(millis() - t0), (int)tft.width(), (int)tft.height());
 }
 
+// Quick restart: RESET pulse + start-up commands without clearing, then repaint the whole face.
+void autoRestart() {
+  static uint32_t count = 0;
+  uint32_t t0 = millis();
+  tft.setSpeedMHz(INIT_MHZ);
+  pinMode(1, OUTPUT);
+  digitalWrite(1, LOW);  // RESET
+  delay(20);
+  digitalWrite(1, HIGH);
+  delay(150);                     // datasheet: no Sleep Out within 120 ms of RESET
+  tft.init_without_reset(false);  // start-up list (waits 150 ms again), no clear
+  tft.setRotation(ROTATION);
+  tft.setSpeedMHz(gSpeedMHz);
+  paintFull(gShown, {0, 0, kW, kH});
+  Serial.printf("auto refresh #%lu: screen restarted and face repainted in %lu ms\n", (unsigned long)++count,
+                (unsigned long)(millis() - t0));
+}
+
 // ---------------- behaviour: idle life, expressions, reactions ----------------
 
 enum Expr : uint8_t { EX_NORMAL = 0, EX_HAPPY, EX_SURPRISED, EX_SAD, EX_NONE };
@@ -636,7 +659,7 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face flat 1.0 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
+  Serial.printf("Robot face flat 1.1 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
                 ROTATION);
   randomSeed(esp_random());
   for (int i = 0; i < P_COUNT; i++) gColour[i] = tft.color888(kPalette[i][0], kPalette[i][1], kPalette[i][2]);
@@ -659,6 +682,11 @@ void loop() {
   if (HEAL) {
     healStep(now);
     reassertSettings(now);
+  }
+  static uint32_t lastRestart = millis();
+  if (AUTO_RESTART_MS && now - lastRestart >= AUTO_RESTART_MS && !life.blinking) {
+    autoRestart();
+    lastRestart = millis();
   }
   delay(2);
 }

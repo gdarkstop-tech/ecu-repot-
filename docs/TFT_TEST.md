@@ -309,3 +309,16 @@ proven screen settings as 6.0 (1 MHz, DMA off, rotation 3, timed start-up).
 **Expressions:** happy, surprised, sad, wink and sleep. Closed eyes are drawn as curved lines.
 
 **Not yet run on the hardware.**
+
+**Result of flat 1.0:** it worked at first. After a lot of movement it slowly filled with coloured
+lines and froze, getting worse over time.
+
+- Two libraries, three drawing methods and 1 MHz have all ended up corrupted.
+- **Conclusion:** the fault is the electrical link, not the drawing code. The likely causes are
+  power or ground noise (an LM2596 switching supply, with two power sources joined by long wires)
+  or a loose contact.
+- **Wiring test proposed:** power the screen from the ESP32's 5 V with a short, direct GND, with the
+  LM2596 disconnected.
+
+**Flat 1.1** adds a stop-gap. Every 60 s it pulses RESET, re-sends the start-up commands and
+repaints the whole face: a short white flash, then about 4 s of repainting.
