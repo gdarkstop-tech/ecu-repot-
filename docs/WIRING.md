@@ -87,8 +87,8 @@ firmware's `distance` console command shows `clear` / `obstacle` (below 15 cm, c
 
 | TFT module pin | ESP32-S3 pin | Notes |
 |---|---|---|
-| VCC | **3V3** (or 5V if the module has its own regulator — check the module) | |
-| GND | GND | |
+| VCC | **LM2596 OUT+ (~4.7–5 V)** | Tested 2026-12-13: the screen does **not** start on the ESP32's 3V3. This module has its own 3.3 V regulator and needs ~5 V. Add 100–470 µF across VCC–GND at the screen against LM2596 noise |
+| GND | GND | Short, direct wire to an ESP32 GND pin; the LM2596 OUT− goes to the same GND |
 | CS | **GPIO47** | 3.3 V on the N16R8; on an "N16R8**V**" (1.8 V flash) module GPIO47 would be 1.8 V |
 | RESET | **GPIO1** | (was the planned camera UART; the camera will use Wi-Fi) |
 | DC / RS | **GPIO2** | |
