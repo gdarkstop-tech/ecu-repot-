@@ -1,4 +1,4 @@
-// Robot face - flat 1.4 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
+// Robot face - flat 1.5 (LovyanGFX + ILI9488). A flat-colour cartoon face that blinks, looks
 // around, changes expression and reacts to the Serial Monitor and to the BOOT button.
 // ESP32-S3 N16R8, Arduino IDE, LovyanGFX 1.3.1 (Library Manager: "LovyanGFX").
 //
@@ -28,6 +28,10 @@
 // 1.4: lines still came with 1.3. Adds "drive N" to test how hard the ESP32 drives the screen's
 //   signal pins (0 gentlest .. 3 strongest, 2 = ESP32 default) without re-uploading. On long
 //   wires, strong edges can ring and add false clock pulses; gentler edges ring less.
+// 1.5: the user's video shows one-pixel lines and pieces of the eyes drawn in the WRONG PLACE:
+//   the "where to draw" numbers (the window) got corrupted on the wires, so a run landed
+//   elsewhere. Now every window is sent twice (WINDOW_TWICE): if the first copy is corrupted,
+//   the second, correct copy replaces it before any pixel is written. ~10 % slower.
 // Screen settings are the proven ones: ILI9488, SPI2, 1 MHz, mode 0, DMA off, rotation 3,
 // 150 ms wait after RESET + a second wake-up; pins SCK 12, MOSI 11, DC 2, CS 47, RESET 1.
 //
@@ -59,6 +63,7 @@
 #define HEAL_EVERY_MS 300
 #define REASSERT_EVERY_MS 2000    // all screen settings sent again this often (invisible)
 #define AUTO_RESTART_MS 120000    // full restart + repaint this often (a ~4 s pause); 0 = off
+#define WINDOW_TWICE 1            // 1 = send every drawing window twice (see the top of this file)
 
 const int kOffPins[] = {39, 40, 41, 42, 21, 18};  // motor driver IN1-IN4, servo, amplifier enable
 
@@ -218,6 +223,12 @@ class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
     _xsxe = ~0u;
     _ysye = ~0u;
     lgfx::Panel_ILI9488::setWindow(xs, ys, xe, ye);
+    if (WINDOW_TWICE) {  // the second, clean copy replaces a corrupted first one
+      _bus->wait();
+      _xsxe = ~0u;
+      _ysye = ~0u;
+      lgfx::Panel_ILI9488::setWindow(xs, ys, xe, ye);
+    }
   }
 
  protected:
@@ -709,7 +720,7 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
   Serial.println();
-  Serial.printf("Robot face flat 1.4 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
+  Serial.printf("Robot face flat 1.5 - ILI9488, %d MHz, rotation %d, flat colours, changed pixels only\n", ANIM_MHZ,
                 ROTATION);
   randomSeed(esp_random());
   for (int i = 0; i < P_COUNT; i++) gColour[i] = tft.color888(kPalette[i][0], kPalette[i][1], kPalette[i][2]);

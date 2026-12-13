@@ -369,3 +369,17 @@ at run time. Gentler edges ring less on long wires.
 2. The LM2596 moved away from the screen wires, with a short, direct common GND.
 3. Short wires, and no loose breadboard contacts.
 4. A 47–100 Ω resistor in SCK at the ESP32 end.
+
+**Video of flat 1.3 / 1.4 (default drive):**
+
+- The face is drawn correctly at first.
+- Over time, one-pixel lines and displaced pieces of the eyes build up: near the top-left corner,
+  to the right of the right eye, and as chunks shifted sideways at the left eye.
+- **Reading:** these are runs drawn at the **wrong position**. The drawing-window bytes (CASET /
+  PASET) were corrupted on the wires.
+- The video shows long jumper wires looping together over a breadboard. Crosstalk from SCK into
+  DC/CS, or LM2596 noise, is the likely cause; this is not proven.
+
+**Flat 1.5:** every drawing window is sent twice, after the CS pulse. A corrupted first copy is
+replaced by the second before any pixel is written, so misplaced runs should become much rarer.
+This costs about 10 % speed.
