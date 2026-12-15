@@ -22,6 +22,8 @@ static uint16_t prevButtons[2] = {0, 0};
 static int prevDir[2] = {0, 0};
 static uint32_t dirAt[2] = {0, 0};
 static bool shownArmed = false, shownWifi = false;
+static uint32_t padTestUntil = 0;  // PADTEST: controller presses are only shown, nothing acts on them
+static String bootNotice;          // why the board restarted, shown once 10 s after start-up
 
 static void navigate(int p);
 static void showPage();
@@ -254,6 +256,10 @@ static void updatePage() {
     uiMessage(driveNotice);
     driveNotice = "";
   }
+  if (bootNotice.length() && now > 10000) {  // after the Wi-Fi message, so it is not replaced at once
+    uiMessage(bootNotice);
+    bootNotice = "";
+  }
   for (int i = 0; i < 2; i++) {
     int st = pairState[i].load();
     if (st == shownPair[i]) continue;
@@ -264,13 +270,13 @@ static void updatePage() {
   }
 }
 
-// Keeps the screen correct over long runs: settings re-sent every 2 s, and the mint pages
+// Keeps the screen correct over long runs: settings re-sent every 0.5 s, and the mint pages
 // repainted in 20-row bands (one every 1.5 s, the whole screen in 24 s). The page is drawn
 // off-screen first and only the finished band is sent, so nothing flickers.
 static void screenMaintenance() {
   if (!screenReady || audioActive || micActive || motorRequest.load()) return;
   uint32_t now = millis();
-  if (now - lastReassert >= 2000) {
+  if (now - lastReassert >= REASSERT_MS) {
     lastReassert = now;
     reassertPanel();
   }
@@ -324,6 +330,7 @@ static void showPhoto(const uint8_t* jpg, size_t len) {
 
 // ---------------------------------------------------------------- actions
 static void stopAll() {
+  padTestUntil = 0;
   disarmDrive("stopped");
   voiceCapture = micEcho = false;
   if (netBusy) netCancelled = true;
@@ -598,9 +605,54 @@ static void uiInput(int dx, int dy, uint16_t edge, int who) {
   }
 }
 
+// ---------------------------------------------------------------- controller test (PADTEST)
+static bool padTestOn() { return padTestUntil && (int32_t)(millis() - padTestUntil) < 0; }
+
+static String buttonNames(uint16_t b) {  // bit order of parseXboxReport (Xbox BLE firmware 5.x)
+  static const char* const kNames[15] = {"A",    "B",    "bit2", "X",    "Y",  "bit5", "LB", "RB",
+                                         "bit8", "bit9", "View", "Menu", "Xbox", "LS", "RS"};
+  String s;
+  for (int i = 0; i < 15; i++) {
+    if (!(b & (1u << i))) continue;
+    if (s.length()) s += ' ';
+    s += kNames[i];
+  }
+  return s;
+}
+
+static void startPadTest() {
+  if (game >= 0) navigate(PAGE_HOME);
+  stopAll();  // wheels disarmed; nothing else runs while testing
+  padTestUntil = millis() + 60000;
+  String who = String("P1 ") + (padConnected(0) ? "connected" : "not connected") + ", P2 " +
+               (padConnected(1) ? "connected" : "not connected");
+  Serial.println("PADTEST on for 60 s: press buttons and move the sticks. Send PADTEST again to finish. " + who);
+  uiMessage("Controller test: press buttons. " + who);
+}
+
+// One controller's new presses, shown on the screen and printed. Nothing acts on them.
+static void reportPadTest(int i, const PadState& p, uint16_t pressed, int dir, bool dirChanged) {
+  static const char* const kDir[5] = {"", "up", "right", "down", "left"};
+  if (!pressed && !(dir && dirChanged)) return;
+  String what = buttonNames(pressed);
+  if (dir && dirChanged) {
+    if (what.length()) what += " + ";
+    what += kDir[dir];
+  }
+  uiMessage("P" + String(i + 1) + ": " + what);
+  Serial.printf("PADTEST P%d new=%s held=%s | left stick x=%d y=%d | right stick x=%d y=%d | hat=%u | %lu reports\n",
+                i + 1, what.c_str(), buttonNames(p.buttons).c_str(), p.x, p.y, p.rx, p.ry, p.hat,
+                (unsigned long)p.reports);
+}
+
 static void pollPads() {
   PadState p[2] = {padLive(0), padLive(1)};
   uint16_t e[2] = {0, 0};
+  bool testing = padTestOn();
+  if (padTestUntil && !testing) {
+    padTestUntil = 0;
+    uiMessage("Controller test finished");
+  }
   for (int i = 0; i < 2; i++) {
     if (!p[i].valid) {  // disconnected
       prevButtons[i] = 0;
@@ -609,6 +661,13 @@ static void pollPads() {
     }
     e[i] = p[i].buttons & ~prevButtons[i];
     prevButtons[i] = p[i].buttons;
+    if (testing) {
+      int d = hatDir(p[i]);
+      reportPadTest(i, p[i], e[i], d, d != prevDir[i]);
+      prevDir[i] = d;
+      e[i] = 0;
+      continue;
+    }
     int d = hatDir(p[i]), dx = 0, dy = 0;
     if (d && (d != prevDir[i] || millis() - dirAt[i] > 300)) {
       dirAt[i] = millis();
@@ -667,6 +726,8 @@ static void printStatus() {
   Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d heal=%d | heap=%u psram=%u\n", langName(cfg.lang),
                 arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.heal, (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram());
+  Serial.printf("last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", restartWhy,
+                (unsigned)restartCount, (unsigned long)(millis() / 1000));
   Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING",
                 BMO_DEVICE_TOKEN[0] ? "set" : "MISSING", cameraConfigured() ? "set" : "not set",
                 BMO_MOTOR_TEST_ENABLED ? "enabled" : "disabled");
@@ -678,7 +739,7 @@ static void printHelp() {
   Serial.println(
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
-      "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS\n"
+      "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS PADTEST\n"
       "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN HEAL ON|OFF");
 }
 
@@ -766,6 +827,14 @@ static void command(String cmd) {
     Serial.printf("reverseA=%d reverseB=%d (not saved; tell us which is right)\n", reverseA, reverseB);
   } else if (up == "PAIR1" || up == "PAIR2") settingsAction(up == "PAIR2" ? 1 : 0);
   else if (up == "PADSTATUS") printPads();
+  else if (up == "PADTEST") {
+    if (padTestOn()) {
+      padTestUntil = 0;
+      uiMessage("Controller test finished");
+    } else {
+      startPadTest();
+    }
+  }
   else if (up == "DIST") rangeReport();
   else if (up == "PHOTO") {
     if (game >= 0) navigate(PAGE_CAMERA);

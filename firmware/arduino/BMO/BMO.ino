@@ -4,7 +4,7 @@
 // NimBLE-Arduino 2.x, ArduinoJson 7.x, Adafruit_VL53L0X, U8g2 (Arabic font only).
 // Board: ESP32S3 Dev Module, Flash 16MB, PSRAM OPI, partition "16M Flash (3MB APP/9.9MB FATFS)",
 // USB CDC On Boot Disabled, Erase All Flash Before Sketch Upload: Disabled (keeps your NVS).
-// Hardware-tested: NOT YET. See docs/BMO_V19_TESTING.md for the step-by-step test.
+// Hardware-tested: NOT YET. See docs/BMO_V19.md for the step-by-step test.
 //
 // Safety: motors are off at boot and only move after ARM + holding LB, with a valid front
 // distance reading; Stop (GPIO14) always stops them. The AI can never move the robot.
@@ -12,7 +12,7 @@
 // 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
 // answers are printed in the Serial Monitor only.
 #define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.0"
+#define BMO_VERSION "19.1"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -189,6 +189,13 @@ WD9f
 // bits 0-7 left wheel + 128, bits 8-15 right wheel + 128, 0 = stop.
 static std::atomic<uint32_t> motorRequest{0};
 
+// Why the board last restarted. A white screen that comes back with the start-up picture means
+// the whole board restarted, not just the screen: this says why (a power dip, a crash...).
+// The count lives in RTC memory: it survives every restart but not switching the power off.
+RTC_NOINIT_ATTR static uint32_t restartMagic, restartCount;
+static const char* restartWhy = "power on";
+static bool restartUnexpected = false;
+
 #include "Settings.h"
 #include "Display.h"
 #include "Range.h"
@@ -200,6 +207,29 @@ static std::atomic<uint32_t> motorRequest{0};
 #include "Face.h"
 #include "Interface.h"
 
+// Reads the restart reason (STATUS prints it; an unexpected one is also shown on the screen).
+static void noteRestart() {
+  esp_reset_reason_t r = esp_reset_reason();
+  switch (r) {
+    case ESP_RST_POWERON: restartWhy = "power on"; break;
+    case ESP_RST_EXT: restartWhy = "reset pin"; break;
+    case ESP_RST_SW: restartWhy = "software restart"; break;
+    case ESP_RST_DEEPSLEEP: restartWhy = "wake from sleep"; break;
+    case ESP_RST_BROWNOUT: restartWhy = "power dip (brownout)"; restartUnexpected = true; break;
+    case ESP_RST_PANIC: restartWhy = "crash (panic)"; restartUnexpected = true; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: restartWhy = "watchdog (something hung)"; restartUnexpected = true; break;
+    default: restartWhy = "other"; break;  // USB upload resets land here
+  }
+  if (r == ESP_RST_POWERON || restartMagic != 0xB0B019u) {
+    restartMagic = 0xB0B019u;
+    restartCount = 0;
+  } else if (restartUnexpected) {
+    restartCount++;
+  }
+}
+
 void setup() {
   // Outputs safe before anything else: motor driver inputs and the amplifier off.
   for (int p : {39, 40, 41, 42, 18}) {
@@ -208,7 +238,10 @@ void setup() {
   }
   Serial.begin(115200);
   delay(300);
-  Serial.printf("\nBMO %s starting\n", BMO_VERSION);
+  noteRestart();
+  Serial.printf("\nBMO %s starting (last restart: %s, %u unexpected since power-on)\n", BMO_VERSION, restartWhy,
+                (unsigned)restartCount);
+  if (restartUnexpected) bootNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
   loadSettings();
   pinMode(14, INPUT_PULLUP);
   if (digitalRead(14) == LOW && cfg.spiMHz != 1) {  // Stop held at power-on: safe screen speed

@@ -8,12 +8,46 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ 1,539,759 B flash (48 %), 68,944 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.1: 1,542,907 B flash (49 %), 68,960 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
 | Host unit tests: `tests/logic_test.cpp` (67 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+
+## V19.1: screen turned sideways or white, and a controller test
+
+What you saw on V19: two pictures on the screen at once, one landscape and one portrait, stuck
+together. Also, the screen went white now and then and came back by itself.
+
+**Cause (from the code and the earlier screen tests, not measured):** a byte garbled on the
+screen wires can do two things.
+
+- It can reset the screen chip, or switch its display off. That shows as **white**.
+- It can change the chip's orientation setting. Every drawing after that came out turned
+  sideways: the **portrait copy**.
+
+V19 re-sent all the settings every 2 s, so the screen came back. But whatever was drawn in
+between stayed sideways until the band repair painted over it (up to 24 s).
+`docs/TFT_TEST.md` showed the same kind of damage in every earlier screen test. The root cause
+is electrical: long wires, and the LM2596 supply. The firmware can only limit the damage.
+
+What V19.1 changes (no wiring or pin change):
+
+| Change | Effect |
+|---|---|
+| Orientation and colour mode (`MADCTL`, `COLMOD`) are sent again in front of **every** drawing (`Display.h`, `setWindow`) | No drawing can come out sideways any more. Costs 4 bytes per drawing (~32 µs at 1 MHz) |
+| All the screen settings are re-sent every **0.5 s** instead of every 2 s (`REASSERT_MS`) | A white screen lasts at most ~0.5 s |
+| The reason for the last restart is printed at start-up and by `STATUS`. A power dip, crash or watchdog restart is also shown on the screen 10 s after start-up, e.g. `Restarted: power dip (brownout) (2x)` | Tells a screen glitch (no restart) apart from the whole board restarting (power problem) |
+| New `PADTEST` command | Controller test: see step 8 |
+
+**If it still goes white often:** the remaining fixes are in the wiring. Each needs your OK
+first, because they change the hardware:
+
+- a 33–100 Ω resistor in series with SCK, close to the ESP32;
+- shorter SCK/MOSI/DC/CS wires, kept apart from the motor wires;
+- a 100 µF capacitor across the screen's VCC and GND;
+- a short, direct GND wire from the screen to the ESP32.
 
 ## What was wrong in V18.1 (and is fixed in V19)
 
@@ -33,7 +67,7 @@ Severity: 🔴 breaks a main feature, 🟠 serious, 🟡 minor.
 | 10 🟡 | Talk always recorded exactly 5 s. | `MIC_SAMPLES` | Stops ~1.2 s after you stop talking (switchable: `VAD OFF`), or when Talk is pressed again; 8 s maximum. If it never hears clear speech it records the full 8 s and sends it (never throws your question away). |
 | 11 🟡 | Network task stack 12 KB for two TLS connections + JSON. | `startNet()` | 16 KB, pinned to core 0. |
 | 12 🟡 | No way to tell *why* Arabic speech is silent. | — | `SPEECHTEST AR` asks the gateway which voice works and prints the provider error + fix hint; clear messages for 401/415/429/5xx; voice quota message. |
-| 13 🟡 | The screen driver lacked the long-run measures proven in Flat 1.5. | `docs/TFT_TEST.md` | Chip-select pulse + window sent twice, all settings re-sent every 2 s, and a band repair: one 20-row band repainted every 1.5 s (drawn off-screen first, so it does not flicker). |
+| 13 🟡 | The screen driver lacked the long-run measures proven in Flat 1.5. | `docs/TFT_TEST.md` | Chip-select pulse + window sent twice, all settings re-sent every 2 s (0.5 s in V19.1, plus the orientation before every drawing), and a band repair: one 20-row band repainted every 1.5 s (drawn off-screen first, so it does not flicker). |
 | 14 🟡 | Dead code: V17 motor test, an unused anti-aliased face renderer, and an 82 KB embedded speech clip. | — | Removed. `TONE` plays a 1 s 440 Hz test tone instead of the speech clip. |
 
 ### New in V19
@@ -90,7 +124,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.0 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 19.1 starting (last restart: ...)`, `BMO 19.1 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: Mute → "Microphone on: press Talk" (face changes from `muted` to `neutral`).
@@ -111,7 +145,11 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
    `VOICE FAHAD` / `SULTAN` / `LULWA` choose the Arabic voice.
 8. **Controllers**: Settings → "Pair controller 1" (or `PAIR1`) while holding the Xbox pair
    button. `PADSTATUS` while you move the sticks: `reports=` must increase, `x/y` change. Then
-   controller 2 (`PAIR2`). Navigate: A opens, B goes back, D-pad moves.
+   controller 2 (`PAIR2`). Then send `PADTEST`. For 60 s every press only shows on the screen
+   (`P1: A`, `P2: LB + up`) and in the Serial Monitor, with both sticks' values. Nothing moves
+   and no menu opens. Press each button, the D-pad and both sticks on both controllers. Note
+   any that show nothing or the wrong name. `PADTEST` again or the Stop button ends it early.
+   Then navigate: A opens, B goes back, D-pad moves.
 9. **Games**: Games menu, each of the 7 (`GAME 1` … `GAME 7 2P`). X = 1P/2P, Y = level.
    Snake: A pauses. Pong: A serves; the paddle must follow a stick that is *held still*.
 10. **Camera**: upload `BMO_Camera.ino` to the ESP32-CAM (board AI Thinker ESP32-CAM; set Wi-Fi
@@ -128,7 +166,9 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
 12. **Screen speed (optional)**: `SPI 2`, wait 5 minutes; `SPI 4`, wait 5 minutes. Note the
     highest speed with no wrong pixels. If it breaks: `SPI 1` or hold Stop at power-on.
 13. **Long run**: leave it on the face page 30 minutes. Note any stray lines or wrong colours
-    (the band repair should remove them within 24 s).
+    (the band repair should remove them within 24 s). There should be no sideways copy, and
+    a white screen should come back within about half a second. If the board restarts instead,
+    the screen says `Restarted: ...` 10 s later: send `STATUS` and tell me the reason.
 
 Send back: the Serial log of each failed step, which `FLIP` was needed, the highest good `SPI`
 speed, and the `MIC ... floor=` values when quiet and when talking.
@@ -139,7 +179,7 @@ speed, and the `MIC ... floor=` values when quiet and when talking.
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..7 [2P] [EASY|HARD]` · `UP DOWN LEFT RIGHT A B X Y PAUSE STATS` ·
-`PAIR1 PAIR2 PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB` · `PHOTO` · `SPI <1-20> SCREEN HEAL ON|OFF`
+`PAIR1 PAIR2 PADSTATUS PADTEST` · `DRIVE ARM DISARM DIST FLIPA FLIPB` · `PHOTO` · `SPI <1-20> SCREEN HEAL ON|OFF`
 
 ## Files
 

@@ -10,13 +10,23 @@
 class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
  public:
   // Every drawing window: finish the last transfer, pulse chip select (the chip restarts its
-  // serial input, so a slipped bit cannot run on into the next block), then send the window
-  // twice (a clean second copy replaces a corrupted first one).
+  // serial input, so a slipped bit cannot run on into the next block), re-send the orientation
+  // and colour mode, then send the window twice (a clean second copy replaces a corrupted one).
+  // Why the orientation each time: a byte garbled on the wires can reset the chip or change its
+  // orientation. Every drawing after that came out turned sideways: a portrait copy stuck to the
+  // landscape picture. With the orientation in front of every window, no drawing can come out
+  // sideways (4 bytes, about 32 us at 1 MHz).
   void setWindow(uint_fast16_t xs, uint_fast16_t ys, uint_fast16_t xe, uint_fast16_t ye) override {
     _bus->wait();
     cs_control(true);
     delayMicroseconds(1);
     cs_control(false);
+    // COLMOD + MADCTL with the same values as LovyanGFX's setRotation(), written directly so the
+    // open transaction (and chip select) is never closed here.
+    write_command(CMD_COLMOD);
+    writeData(getColMod(_write_bits), 1);
+    write_command(CMD_MADCTL);
+    writeData(getMadCtl(_internal_rotation) | (_cfg.rgb_order ? MAD_RGB : MAD_BGR), 1);
     _xsxe = ~0u;
     _ysye = ~0u;
     lgfx::Panel_ILI9488::setWindow(xs, ys, xe, ye);
@@ -144,8 +154,10 @@ struct TextSlot {
 
 // Re-sends LovyanGFX 1.3.1's whole ILI9488 start-up list (plus Sleep Out and the colour mode)
 // in case the screen lost its settings: a power dip or a corrupted byte can reset it or put it
-// to sleep, which shows as a WHITE screen. If it was awake, nothing visible changes (~40 bytes).
+// to sleep, which shows as a WHITE screen. If it was awake, nothing visible changes (~40 bytes
+// and a 5 ms wait). Sent every 0.5 s (REASSERT_MS), so a white screen lasts at most ~0.5 s.
 // The picture itself is then restored by the band repair (whole screen within 24 s).
+#define REASSERT_MS 500
 static void reassertPanel() {
   if (!screenReady) return;
   tft.startWrite();
