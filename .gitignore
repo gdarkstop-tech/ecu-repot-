@@ -13,3 +13,5 @@ venv/
 gateway/devices.json
 # Local reports and flash backups
 reports/*.bin
+# Arduino BMO firmware: the filled-in local configuration never goes into git
+firmware/arduino/BMO/LocalConfig.h
