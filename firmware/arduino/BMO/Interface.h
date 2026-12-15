@@ -17,10 +17,10 @@ static String pendingMsg;
 static bool pendingMsgSet = false;
 static uint32_t lastPadRetry = 0, lastHeal = 0, lastReassert = 0;
 static int healBand = 0, gameBand = 0;
-static int shownPair[2] = {0, 0};
-static uint16_t prevButtons[2] = {0, 0};
-static int prevDir[2] = {0, 0};
-static uint32_t dirAt[2] = {0, 0};
+static int shownPair = 0;
+static uint16_t prevButtons = 0;
+static int prevDir = 0;
+static uint32_t dirAt = 0;
 static bool shownArmed = false, shownWifi = false;
 static uint32_t padTestUntil = 0;  // PADTEST: controller presses are only shown, nothing acts on them
 static String laterNotice;         // a message shown later: why the board restarted, why no voice
@@ -98,15 +98,15 @@ static void flushMessage() {
   else if (noticeSlot) noticeSlot->set(pendingMsg.substring(0, (472 - noticeSlot->x) / (6 * noticeSlot->size)), INK, MINT);
 }
 
+static const int SETTING_COUNT = 7;
 static String settingLabel(int i) {
   switch (i) {
-    case 0: return padConnected(0) ? "Controller 1: connected" : "Pair controller 1";
-    case 1: return padConnected(1) ? "Controller 2: connected" : "Pair controller 2";
-    case 2: return String("Language: ") + langName(cfg.lang);
-    case 3: return String("Arabic voice: ") + arVoiceName(cfg.arVoice);
-    case 4: return "Volume: " + String(cfg.volume) + "%";
-    case 5: return String("Stop listening on silence: ") + (cfg.vad ? "on" : "off");
-    case 6: return "Test Arabic voice";
+    case 0: return padConnected() ? "Controller: connected" : "Pair the controller";
+    case 1: return String("Language: ") + langName(cfg.lang);
+    case 2: return String("Arabic voice: ") + arVoiceName(cfg.arVoice);
+    case 3: return "Volume: " + String(cfg.volume) + "%";
+    case 4: return String("Stop listening on silence: ") + (cfg.vad ? "on" : "off");
+    case 5: return "Test Arabic voice";
     default: return "Gateway check";
   }
 }
@@ -147,11 +147,11 @@ static void paintPage() {  // the screen shows only mint
     }
     case PAGE_GAMES:
       addSlot(16, 10, 3, "BMO ARCADE");
-      for (int i = 0; i < 7; i++) addTile(12 + (i % 2) * 234, 44 + (i / 2) * 52, 222, 46, gameNames[i]);
+      for (int i = 0; i < GAME_COUNT; i++) addTile(60, 50 + i * 60, 360, 50, gameName(kGames[i]));
       tileSelect(gameIndex);
       stateSlot = &addSlot(260, 260, 2, "");
       noticeSlot = &addSlot(16, 284, 2, "");
-      addSlot(16, 304, 1, "X: 1P/2P   Y: level   A: play   B: back", SOFTINK);
+      addSlot(16, 304, 1, "Y: level   A: play against BMO   B: back", SOFTINK);
       break;
     case PAGE_DRIVE:
       addSlot(18, 12, 3, "DRIVE");
@@ -174,7 +174,7 @@ static void paintPage() {  // the screen shows only mint
       break;
     case PAGE_SETTINGS:
       addSlot(16, 8, 2, "SETTINGS");
-      for (int i = 0; i < 8; i++) addTile(8, 30 + i * 33, 464, 31, settingLabel(i));
+      for (int i = 0; i < SETTING_COUNT; i++) addTile(8, 30 + i * 33, 464, 31, settingLabel(i));
       tileSelect(settingsIndex);
       noticeSlot = &addSlot(110, 8, 2, "", SOFTINK);
       break;
@@ -244,8 +244,7 @@ static void updatePage() {
     stateSlot->set(driveArmed ? "ARMED" : "DISARMED", driveArmed ? RED : INK, MINT);
   }
   if (page == PAGE_GAMES && stateSlot) {
-    String s = String(modeChoice ? "2 players" : "1 player") + "  " +
-               (levelChoice == 0 ? "Easy" : levelChoice == 1 ? "Medium" : "Hard");
+    String s = String("Level: ") + (levelChoice == 0 ? "Easy" : levelChoice == 1 ? "Medium" : "Hard");
     stateSlot->set(s, INK, MINT);
   }
   bool wifiUp = WiFi.status() == WL_CONNECTED;
@@ -262,13 +261,12 @@ static void updatePage() {
     uiMessage(laterNotice);
     laterNotice = "";
   }
-  for (int i = 0; i < 2; i++) {
-    int st = pairState[i].load();
-    if (st == shownPair[i]) continue;
-    shownPair[i] = st;
-    if (st == 2) uiMessage("Controller " + String(i + 1) + " paired");
-    if (st == 3) uiMessage("Controller " + String(i + 1) + " failed: " + String(pairWhy[i]));
-    if (page == PAGE_SETTINGS && i < tileCount) slots[1 + i].set(settingLabel(i), INK, MINT);
+  int st = pairState.load();
+  if (st != shownPair) {
+    shownPair = st;
+    if (st == 2) uiMessage("Controller paired");
+    if (st == 3) uiMessage("Controller failed: " + String(pairWhy));
+    if (page == PAGE_SETTINGS && tileCount) slots[1].set(settingLabel(0), INK, MINT);
   }
 }
 
@@ -315,7 +313,7 @@ static void screenMaintenance() {
     reassertPanel();
   }
   if (game >= 0) {  // during a game: 5 rows every 0.5 s (a ~60 ms pause), the whole screen in 32 s
-    if (game == 3 || game == 4) return;  // Connect Four and Ping Pong: kept exactly as they were
+    if (game == G_CONNECT4 || game == G_PONG) return;  // kept exactly as they were
     if (!cfg.heal || now - lastHeal < 500 || !renderGameToCanvas()) return;
     lastHeal = now;
     int g0 = gameBand * 5;
@@ -544,6 +542,17 @@ static void handleNetwork() {
       }
       break;
     case NetJob::SpeechTest:
+      uiMessage(r->text.length() ? r->text : r->error);
+      if (r->pcm && game < 0) {  // the test sentence on BMO's own speaker
+        flushMessage();
+        if (playReply(r->pcm, r->samples, r->rate)) {
+          Serial.printf("SPEECH TEST: playing the test sentence (%.1f s) on the speaker\n", r->samples / (float)r->rate);
+          r->pcm = nullptr;  // owned by the speaker now
+        } else {
+          Serial.println("SPEECH TEST: the speaker could not start (TONE tests it)");
+        }
+      }
+      break;
     case NetJob::Health:
       uiMessage(r->text.length() ? r->text : r->error);
       break;
@@ -563,59 +572,52 @@ static int hatDir(const PadState& p) {
 }
 
 static void startGameFromMenu() {
-  int two = gameIndex == 6 ? 1 : gameIndex == 2 ? 0 : modeChoice;
-  if (two && (!padConnected(0) || !padConnected(1))) {
-    uiMessage("Connect two controllers first");
-    return;
-  }
   stopAll();
   driveMode = false;
-  resetGame(gameIndex, two, levelChoice);
+  resetGame(kGames[gameIndex], levelChoice);
 }
 
 static void settingsAction(int i) {
   switch (i) {
     case 0:
-    case 1:
       stopAll();
-      if (padConnected(i)) uiMessage("Controller " + String(i + 1) + " already connected");
-      else if (requestPair(i, false)) uiMessage("Hold the Xbox pair button now...");
+      if (padConnected()) uiMessage("Controller already connected");
+      else if (requestPair(false)) uiMessage("Hold the Xbox pair button now...");
       else uiMessage("Bluetooth busy: try again");
       break;
-    case 2: cfg.lang = (cfg.lang + 1) % 3; break;
-    case 3: cfg.arVoice = (cfg.arVoice + 1) % 4; break;
-    case 4: cfg.volume = cfg.volume >= 100 ? 10 : cfg.volume + 15 > 100 ? 100 : cfg.volume + 15; break;
-    case 5: cfg.vad = !cfg.vad; break;
-    case 6: startSpeechTest("ar"); break;
+    case 1: cfg.lang = (cfg.lang + 1) % 3; break;
+    case 2: cfg.arVoice = (cfg.arVoice + 1) % 4; break;
+    case 3: cfg.volume = cfg.volume >= 100 ? 10 : cfg.volume + 15 > 100 ? 100 : cfg.volume + 15; break;
+    case 4: cfg.vad = !cfg.vad; break;
+    case 5: startSpeechTest("ar"); break;
     default: startHealth(); break;
   }
-  if (i >= 2 && i <= 5) {
+  if (i >= 1 && i <= 4) {
     saveSettings();
     slots[1 + i].set(settingLabel(i), INK, MINT);
     Serial.println("SETTING " + settingLabel(i));
   }
 }
 
-static void uiInput(int dx, int dy, uint16_t edge, int who) {
+static void uiInput(int dx, int dy, uint16_t edge) {
   lastInputAt = millis();
   if (photoOnScreen) {
     if (edge) showPage();
     return;
   }
   if (game >= 0) {
-    if ((edge & PB) && who == 0) {
+    if (edge & PB) {
       navigate(PAGE_GAMES);
       return;
     }
-    if (((edge & PMENU) || (game == 2 && (edge & PA) && !winner)) && who == 0) {
+    if (edge & PMENU) {
       paused = !paused;
       gameFull = gameDirty = true;
       return;
     }
-    gameMove(dx, dy, edge & PA, who);
+    gameMove(dx, dy, edge & PA);
     return;
   }
-  if (who) return;
   if (edge & PB) {
     navigate(page == PAGE_HOME ? PAGE_FACE : PAGE_HOME);
     return;
@@ -633,10 +635,9 @@ static void uiInput(int dx, int dy, uint16_t edge, int who) {
       break;
     case PAGE_GAMES:
       if (dx || dy) {
-        gameIndex = (gameIndex + dx + dy * 2 + 7) % 7;
+        gameIndex = (gameIndex + dx + dy + GAME_COUNT) % GAME_COUNT;
         tileSelect(gameIndex);
       }
-      if (edge & PX) modeChoice = !modeChoice;
       if (edge & PY) levelChoice = (levelChoice + 1) % 3;
       if (edge & PA) startGameFromMenu();
       break;
@@ -660,7 +661,7 @@ static void uiInput(int dx, int dy, uint16_t edge, int who) {
       break;
     case PAGE_SETTINGS:
       if (dx || dy) {
-        settingsIndex = (settingsIndex + dy + dx + 8) % 8;
+        settingsIndex = (settingsIndex + dy + dx + SETTING_COUNT) % SETTING_COUNT;
         tileSelect(settingsIndex);
       }
       if (edge & PA) settingsAction(settingsIndex);
@@ -687,14 +688,13 @@ static void startPadTest() {
   if (game >= 0) navigate(PAGE_HOME);
   stopAll();  // wheels disarmed; nothing else runs while testing
   padTestUntil = millis() + 60000;
-  String who = String("P1 ") + (padConnected(0) ? "connected" : "not connected") + ", P2 " +
-               (padConnected(1) ? "connected" : "not connected");
+  String who = padConnected() ? "Controller connected" : "Controller NOT connected";
   Serial.println("PADTEST on for 60 s: press buttons and move the sticks. Send PADTEST again to finish. " + who);
   uiMessage("Controller test: press buttons. " + who);
 }
 
 // One controller's new presses, shown on the screen and printed. Nothing acts on them.
-static void reportPadTest(int i, const PadState& p, uint16_t pressed, int dir, bool dirChanged) {
+static void reportPadTest(const PadState& p, uint16_t pressed, int dir, bool dirChanged) {
   static const char* const kDir[5] = {"", "up", "right", "down", "left"};
   if (!pressed && !(dir && dirChanged)) return;
   String what = buttonNames(pressed);
@@ -702,46 +702,42 @@ static void reportPadTest(int i, const PadState& p, uint16_t pressed, int dir, b
     if (what.length()) what += " + ";
     what += kDir[dir];
   }
-  uiMessage("P" + String(i + 1) + ": " + what);
-  Serial.printf("PADTEST P%d new=%s held=%s | left stick x=%d y=%d | right stick x=%d y=%d | hat=%u | %lu reports\n",
-                i + 1, what.c_str(), buttonNames(p.buttons).c_str(), p.x, p.y, p.rx, p.ry, p.hat,
+  uiMessage("Pressed: " + what);
+  Serial.printf("PADTEST new=%s held=%s | left stick x=%d y=%d | right stick x=%d y=%d | hat=%u | %lu reports\n",
+                what.c_str(), buttonNames(p.buttons).c_str(), p.x, p.y, p.rx, p.ry, p.hat,
                 (unsigned long)p.reports);
 }
 
 static void pollPads() {
-  PadState p[2] = {padLive(0), padLive(1)};
-  uint16_t e[2] = {0, 0};
+  PadState p = padLive();
+  uint16_t pressed = 0;
   bool testing = padTestOn();
   if (padTestUntil && !testing) {
     padTestUntil = 0;
     uiMessage("Controller test finished");
   }
-  for (int i = 0; i < 2; i++) {
-    if (!p[i].valid) {  // disconnected
-      prevButtons[i] = 0;
-      prevDir[i] = 0;
-      continue;
-    }
-    e[i] = p[i].buttons & ~prevButtons[i];
-    prevButtons[i] = p[i].buttons;
+  if (!p.valid) {  // disconnected
+    prevButtons = 0;
+    prevDir = 0;
+  } else {
+    pressed = p.buttons & ~prevButtons;
+    prevButtons = p.buttons;
+    int d = hatDir(p), dx = 0, dy = 0;
     if (testing) {
-      int d = hatDir(p[i]);
-      reportPadTest(i, p[i], e[i], d, d != prevDir[i]);
-      prevDir[i] = d;
-      e[i] = 0;
-      continue;
+      reportPadTest(p, pressed, d, d != prevDir);
+      prevDir = d;
+      return;
     }
-    int d = hatDir(p[i]), dx = 0, dy = 0;
-    if (d && (d != prevDir[i] || millis() - dirAt[i] > 300)) {
-      dirAt[i] = millis();
+    if (d && (d != prevDir || millis() - dirAt > 300)) {
+      dirAt = millis();
       dx = d == 2 ? 1 : d == 4 ? -1 : 0;
       dy = d == 3 ? 1 : d == 1 ? -1 : 0;
     }
-    prevDir[i] = d;
-    if (dx || dy || e[i]) uiInput(dx, dy, e[i], i);
+    prevDir = d;
+    if (dx || dy || pressed) uiInput(dx, dy, pressed);
   }
   if (game >= 0) {
-    realGame(p[0], p[1], e[0], e[1]);
+    realGame(p, pressed);
     botMove();
   }
 }
@@ -773,11 +769,7 @@ static void bleMaintenance() {
   if (!bleReady || bleBusy || driveArmed || game >= 0 || netBusy || audioActive || micActive) return;
   if (millis() - lastPadRetry < 20000) return;
   lastPadRetry = millis();
-  for (int i = 0; i < 2; i++)
-    if (padKnown[i] && !padConnected(i)) {
-      requestPair(i, true);
-      return;
-    }
+  if (padKnown && !padConnected()) requestPair(true);
 }
 
 // ---------------------------------------------------------------- Serial commands
@@ -796,14 +788,14 @@ static void printStatus() {
                 BMO_DEVICE_TOKEN[0] ? "set" : "MISSING", cameraConfigured() ? "set" : "not set",
                 BMO_MOTOR_TEST_ENABLED ? "enabled" : "disabled");
   rangeReport();
-  printPads();
+  printPad();
 }
 
 static void printHelp() {
   Serial.println(
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
-      "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS PADTEST\n"
+      "GAME 1..3 (XO, 4 in a Row, Ping Pong) [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR PADSTATUS PADTEST\n"
       "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>\n"
       "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
 }
@@ -883,7 +875,7 @@ static void command(String cmd) {
   else if (up == "CAMERA") navigate(PAGE_CAMERA);
   else if (up == "DRIVE") navigate(PAGE_DRIVE);
   else if (up == "ARM") {
-    if (driveMode) uiInput(0, 0, PX, 0);
+    if (driveMode) uiInput(0, 0, PX);
     else Serial.println("Send DRIVE first");
   } else if (up == "DISARM") disarmDrive("DISARM command");
   else if (up == "WHEELS") {
@@ -900,8 +892,8 @@ static void command(String cmd) {
     bool& r = up == "FLIPA" ? reverseA : reverseB;
     r = !r;
     Serial.printf("reverseA=%d reverseB=%d (not saved; tell us which is right)\n", reverseA, reverseB);
-  } else if (up == "PAIR1" || up == "PAIR2") settingsAction(up == "PAIR2" ? 1 : 0);
-  else if (up == "PADSTATUS") printPads();
+  } else if (up == "PAIR" || up == "PAIR1") settingsAction(0);
+  else if (up == "PADSTATUS") printPad();
   else if (up == "PADTEST") {
     if (padTestOn()) {
       padTestUntil = 0;
@@ -916,21 +908,21 @@ static void command(String cmd) {
     requestPhoto();
   } else if (up.startsWith("GAME ")) {
     int g = cmd.substring(5, 6).toInt() - 1;
-    if (g >= 0 && g < 7) {
+    if (g >= 0 && g < GAME_COUNT) {
       navigate(PAGE_GAMES);
       gameIndex = g;
-      modeChoice = up.indexOf(" 2P") >= 0;
       levelChoice = up.indexOf(" HARD") >= 0 ? 2 : up.indexOf(" EASY") >= 0 ? 0 : 1;
       startGameFromMenu();
     }
   } else if (up == "UP" || up == "DOWN" || up == "LEFT" || up == "RIGHT" || up == "A" || up == "B" || up == "X" ||
              up == "Y" || up == "PAUSE") {
     uiInput(up == "RIGHT" ? 1 : up == "LEFT" ? -1 : 0, up == "DOWN" ? 1 : up == "UP" ? -1 : 0,
-            up == "A" ? PA : up == "B" ? PB : up == "X" ? PX : up == "Y" ? PY : up == "PAUSE" ? PMENU : 0, 0);
+            up == "A" ? PA : up == "B" ? PB : up == "X" ? PX : up == "Y" ? PY : up == "PAUSE" ? PMENU : 0);
   } else if (up == "STATS") {
-    for (int i = 0; i < 7; i++)
-      Serial.printf("%s: P1=%d P2=%d draws=%d\n", gameNames[i], gameStats[i][0], gameStats[i][1], gameStats[i][2]);
-    Serial.printf("Snake best=%d\n", bestSnake);
+    for (int i = 0; i < GAME_COUNT; i++) {
+      int g = kGames[i];
+      Serial.printf("%s: you=%d BMO=%d draws=%d\n", gameName(g), gameStats[g][0], gameStats[g][1], gameStats[g][2]);
+    }
   } else if (up.startsWith("SPI ")) {
     int mhz = constrain(arg(4).toInt(), 1, 20);
     cfg.spiMHz = mhz;

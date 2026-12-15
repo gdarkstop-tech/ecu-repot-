@@ -103,6 +103,10 @@ Faces forward. Driving: nothing in range → keeps going; closer than 20 cm → 
 | Talk | **GPIO13** | GND |
 | Stop | **GPIO14** | GND |
 
+**Since V19.6 the firmware does not use GPIO4.** The Mute button on the robot is broken, so the
+firmware neither configures nor reads that pin. Hold **Talk** for 1 second to switch the
+microphone on or off. The Mute wire can stay connected or be removed; nothing changes either way.
+
 No resistors needed. The motor task reads Stop directly, so it stops the wheels even if the rest
 of the program is busy.
 
@@ -143,7 +147,7 @@ boards copy it, but some do not: always go by the GPIO number printed next to th
 |---|---|---|
 | 1 | Screen | RESET |
 | 2 | Screen | DC / RS |
-| 4 | Mute button | |
+| 4 | Mute button | not used since V19.6 (hold Talk 1 s instead) |
 | 5 | Microphone | SCK |
 | 6 | Microphone | WS |
 | 7 | Microphone | SD |

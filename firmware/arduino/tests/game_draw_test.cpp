@@ -112,36 +112,32 @@ static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PRB = 128, 
 
 static int failures = 0;
 
-static void play(int g, int two, int frames, unsigned seed) {
+static void play(int g, int frames, unsigned seed) {
   std::srand(seed);
-  resetGame(g, two, 1);
+  resetGame(g, 1);
   drawGame();  // the first, full frame
   int bad = 0;
   for (int f = 0; f < frames; f++) {
     fakeMillis += 50;
-    PadState p, q;
-    p.valid = q.valid = true;
+    PadState p;
+    p.valid = true;
     p.x = (int)random(65536) - 32768;
     p.y = (int)random(65536) - 32768;
-    q.x = (int)random(65536) - 32768;
-    q.y = (int)random(65536) - 32768;
-    uint16_t e1 = random(4) == 0 ? PA : 0, e2 = random(4) == 0 ? PA : 0;
+    uint16_t pressed = random(4) == 0 ? PA : 0;
     int dx = (int)random(3) - 1, dy = dx ? 0 : (int)random(3) - 1;
-    if (g == 2) e1 = 0;  // A pauses Snake
-    gameMove(dx, dy, e1 & PA, 0);
-    if (two) gameMove((int)random(3) - 1, 0, e2 & PA, 1);
-    realGame(p, q, e1, e2);
+    gameMove(dx, dy, pressed & PA);
+    realGame(p, pressed);
     botMove();
-    if (winner && random(10) == 0) resetGame(g, two, 1);
+    if (winner && random(10) == 0) resetGame(g, 1);
     gameDirty = true;  // draw every frame, so the screen shows the latest state (a game may change
     drawGame();        // between its own ticks; the robot then draws it on the next tick)
     if (!renderGameToCanvas()) continue;
     int diff = 0, fx = -1, fy = -1;
     for (int i = 0; i < 480 * 320; i++)
       if (tft.px[i] != canvas.px[i]) { if (!diff) { fx = i % 480; fy = i / 480; } diff++; }
-    if (diff && bad++ < 3) printf("  %s frame %d: %d pixels differ, first at (%d,%d)\n", gameNames[g], f, diff, fx, fy);
+    if (diff && bad++ < 3) printf("  %s frame %d: %d pixels differ, first at (%d,%d)\n", gameName(g), f, diff, fx, fy);
   }
-  printf("%-12s %s: %d frames %s\n", gameNames[g], two ? "2P" : "1P", frames, bad ? "FAIL" : "PASS");
+  printf("%-12s: %d frames %s\n", gameName(g), frames, bad ? "FAIL" : "PASS");
   failures += bad ? 1 : 0;
 }
 
@@ -150,8 +146,8 @@ int main() {
   PINK = tft.color565(244, 141, 158); WHITE = tft.color565(250, 248, 230); BG = tft.color565(24, 45, 58);
   SOFT = tft.color565(54, 80, 96); YELLOW = tft.color565(255, 205, 81); RED = tft.color565(239, 94, 107);
   BLUE = tft.color565(105, 170, 246); GAMEMINT = tft.color565(105, 225, 177);
-  for (int g = 0; g < 7; g++)
-    for (unsigned seed = 1; seed <= 12; seed++) play(g, g == 6 ? 1 : (int)(seed & 1), 1500, seed * 7919 + g);
+  for (int k = 0; k < GAME_COUNT; k++)
+    for (unsigned seed = 1; seed <= 12; seed++) play(kGames[k], 1500, seed * 7919 + kGames[k]);
   printf(failures ? "GAME DRAWING: %d runs FAILED\n" : "GAME DRAWING: all runs PASS\n", failures);
   return failures ? 1 : 0;
 }

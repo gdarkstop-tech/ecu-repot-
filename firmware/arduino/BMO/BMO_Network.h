@@ -391,7 +391,7 @@ static void runSpeechTest(const NetRequest& q, NetResult& r) {
   }
   JsonDocument d;
   d["lang"] = q.text;
-  d["audio"] = false;
+  d["audio"] = true;  // the test sentence as audio too, played on BMO's speaker
   if (q.voice.length()) d["voice"] = q.voice;
   String body;
   serializeJson(d, body);
@@ -404,11 +404,14 @@ static void runSpeechTest(const NetRequest& q, NetResult& r) {
     r.error = "Speech test: " + httpProblem(s, code);
     return;
   }
-  BoundedSink json(8192);
+  BoundedSink json(1024 * 1024);  // ~185 KB with the audio
   h.writeToStream(&json);
   h.end();
-  JsonDocument doc;
-  if (json.overflow || deserializeJson(doc, json.bytes, json.used)) {
+  JsonDocument filter, doc;  // everything but the audio data, which is read from the raw reply below
+  filter["speaks"] = true;
+  filter["voices"] = true;
+  filter["audio"]["sample_rate"] = true;
+  if (json.overflow || deserializeJson(doc, json.bytes, json.used, DeserializationOption::Filter(filter))) {
     r.error = "Speech test reply unreadable";
     return;
   }
@@ -425,6 +428,27 @@ static void runSpeechTest(const NetRequest& q, NetResult& r) {
     if (!first.length()) first = ok ? model : err;
   }
   r.text = String(q.text == "ar" ? "Arabic" : "English") + (speaks ? " voice OK: " : " voice FAILED: ") + first;
+  // The test sentence ("audio": {"data": "<base64 PCM>"}): decoded for the speaker, so one
+  // command checks the gateway, the download and BMO's speaker together.
+  uint32_t rate = doc["audio"]["sample_rate"] | 0;
+  static const char kKey[] = "\"data\":\"";
+  const char* raw = (const char*)json.bytes;
+  size_t keyLen = sizeof(kKey) - 1, at = 0;
+  while (at + keyLen <= json.used && memcmp(raw + at, kKey, keyLen)) at++;
+  if (!speaks || !rate || at + keyLen > json.used) return;
+  size_t start = at + keyLen, end = start;
+  while (end < json.used && raw[end] != '"') end++;
+  size_t cap = (end - start) / 4 * 3 + 3;
+  uint8_t* pcm = (uint8_t*)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  long n = pcm ? bmo::base64Decode(raw + start, end - start, pcm, cap) : -1;
+  if (n < 2) {
+    if (pcm) heap_caps_free(pcm);
+    Serial.println("SPEECH TEST: the audio could not be read");
+    return;
+  }
+  r.pcm = (int16_t*)pcm;
+  r.samples = (size_t)n / 2;
+  r.rate = rate;
 }
 
 static void runHealth(NetResult& r) {

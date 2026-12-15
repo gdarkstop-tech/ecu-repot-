@@ -8,12 +8,35 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.5: 1,549,967 B flash (49 %), 70,272 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.6: 1,543,527 B flash (49 %), 67,232 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
-| Host unit tests: `tests/logic_test.cpp` (69 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
+| Host unit tests: `tests/logic_test.cpp` (73 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+
+## V19.6: three games, one controller, Talk does Mute, Arabic voice test on the speaker
+
+As asked on the robot:
+
+- **Games: XO, 4 in a Row and Ping Pong** (all against BMO). Chess, Snake, Memory and Tank
+  Battle are removed (`Chess.h` deleted, `Games.h` 17 KB -> 9.6 KB). The 2-player modes needed
+  the second controller and are gone too. XO, 4 in a Row and Ping Pong play exactly as before
+  (their pictures, drawn by the real code, are byte-identical). The game numbers inside stay the
+  same, so the records saved in flash keep their meaning.
+- **One controller.** The second controller never connected and its code is removed:
+  `PAIR` (or `PAIR1`), `PADSTATUS`, `PADTEST`; Settings has one "Pair the controller" line. The
+  paired controller is kept (same saved key).
+- **GPIO4 (the broken Mute button) is not used at all**: not configured, not read. Hold
+  **Talk 1 s** = microphone on/off; a short Talk press = talk; Stop = stop.
+- **`SPEECHTEST AR`** (and `SPEECHTEST EN`, and Settings -> "Test Arabic voice") now also plays
+  the gateway's test sentence on BMO's speaker ("مرحبا! أنا بيمو. هل تسمعني؟", 2.9 s): one command
+  checks the gateway, the download and the speaker. The audio comes as base64 inside the reply;
+  the new decoder (`bmo::base64Decode`, 4 unit tests) gives byte-identical audio to Python's on
+  the real gateway reply.
+- Size: the sketch is 143 KB of source (was 152 KB); the firmware 1,543,527 B (was 1,549,967 B).
+  Most of the firmware is libraries (Wi-Fi, TLS, Bluetooth, screen), so removing games changes
+  its size little.
 
 ## V19.5: games, driving, and why pairing fails
 
@@ -208,7 +231,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.5 starting (last restart: ...)`, `BMO 19.5 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 19.6 starting (last restart: ...)`, `BMO 19.6 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: hold Talk 1 s (or press Mute) → "Microphone on: press Talk" (face changes from
@@ -227,15 +250,14 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
    later (`RECORDED x s (you stopped talking)`), then `YOU SAID: ...`, the answer on screen
    and spoken. Try Arabic too. `LANG AR` / `LANG EN` / `LANG AUTO` force the language;
    `VOICE FAHAD` / `SULTAN` / `LULWA` choose the Arabic voice.
-8. **Controllers**: Settings → "Pair controller 1" (or `PAIR1`) while holding the Xbox pair
-   button. `PADSTATUS` while you move the sticks: `reports=` must increase, `x/y` change. Then
-   controller 2 (`PAIR2`). Then send `PADTEST`. For 60 s every press only shows on the screen
-   (`P1: A`, `P2: LB + up`) and in the Serial Monitor, with both sticks' values. Nothing moves
-   and no menu opens. Press each button, the D-pad and both sticks on both controllers. Note
-   any that show nothing or the wrong name. `PADTEST` again or the Stop button ends it early.
-   Then navigate: A opens, B goes back, D-pad moves.
-9. **Games**: Games menu, each of the 7 (`GAME 1` … `GAME 7 2P`). X = 1P/2P, Y = level.
-   Snake: A pauses. Pong: A serves; the paddle must follow a stick that is *held still*.
+8. **Controller**: Settings → "Pair the controller" (or `PAIR`) while holding the Xbox pair
+   button until the logo flashes fast. `PADSTATUS` while you move the sticks: `reports=` must
+   increase. Then send `PADTEST`: for 60 s every press only shows on the screen (`Pressed: A`,
+   `Pressed: LB + up`) and in the Serial Monitor, with both sticks' values. Nothing moves and no
+   menu opens. `PADTEST` again or the Stop button ends it early. Then navigate: A opens, B goes
+   back, D-pad moves.
+9. **Games**: Games menu: XO, 4 in a Row, Ping Pong (`GAME 1` … `GAME 3`), all against BMO.
+   Y = level. Pong: A serves; the paddle must follow a stick that is *held still*.
 10. **Camera**: upload `BMO_Camera.ino` to the ESP32-CAM (board AI Thinker ESP32-CAM; set Wi-Fi
     and a 12+ character password at the top). Its Serial Monitor prints `Camera IP: ...`; put
     `http://<that IP>` and the same password in `LocalConfig.h`, upload BMO again. `PHOTO` →
@@ -262,8 +284,8 @@ speed, and the `MIC ... floor=` values when quiet and when talking.
 `STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
-`GAME 1..7 [2P] [EASY|HARD]` · `UP DOWN LEFT RIGHT A B X Y PAUSE STATS` ·
-`PAIR1 PAIR2 PADSTATUS PADTEST` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>`
+`GAME 1..3 [EASY|HARD]` (XO, 4 in a Row, Ping Pong) · `UP DOWN LEFT RIGHT A B X Y PAUSE STATS` ·
+`PAIR PADSTATUS PADTEST` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>`
 
 ## Files
 

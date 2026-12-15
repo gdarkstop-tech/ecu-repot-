@@ -1,5 +1,6 @@
 #pragma once
-// Two Xbox 1708 controllers over BLE (NimBLE), and driving with DRV8833 (IN1..IN4 = 39..42).
+// One Xbox controller over BLE (NimBLE), and driving with DRV8833 (IN1..IN4 = 39..42).
+// (V19.6: the second controller was removed, as asked; it never connected on the robot.)
 // All pairing and reconnecting runs in a background task ("BMO-ble", core 0): a 4 s scan never
 // freezes the screen or the buttons. Notes:
 //  - Menus, games and driving use the controller's LAST report while it is connected: an Xbox
@@ -24,98 +25,94 @@ struct PadState {
 static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PRB = 128, PVIEW = 1024, PMENU = 2048;
 static const uint32_t DRIVE_QUIET_MS = 2000;  // driving stops after this long without a report
 
-static PadState padData[2];
-static NimBLEClient* padClient[2] = {nullptr, nullptr};
+static PadState padData;
+static NimBLEClient* padClient = nullptr;
 static portMUX_TYPE padMux = portMUX_INITIALIZER_UNLOCKED;
-static String padAddress[2];              // BLE task only
-static std::atomic<bool> padKnown[2];     // a paired address is saved
-static std::atomic<int> pairState[2];     // 0 idle, 1 working, 2 paired, 3 failed
-static char pairWhy[2][64];               // why pairing failed (written before pairState = 3)
+static String padAddress;                 // BLE task only
+static std::atomic<bool> padKnown{false};  // a paired address is saved
+static std::atomic<int> pairState{0};      // 0 idle, 1 working, 2 paired, 3 failed
+static char pairWhy[64];                   // why pairing failed (written before pairState = 3)
 static QueueHandle_t bleQueue = nullptr;
 static std::atomic<bool> bleBusy{false}, bleReady{false};
 enum : uint8_t { BLE_PAIR = 0x10, BLE_RECONNECT = 0x20 };
 
-static bool padConnected(int i) { return padClient[i] && padClient[i]->isConnected(); }
+static bool padConnected() { return padClient && padClient->isConnected(); }
 
 // Every report that arrives, understood or not, for PADSTATUS: if raw goes up but reports does
 // not, the controller sends a layout this code does not know (the bytes are printed).
-static uint32_t padRaw[2] = {0, 0};
-static uint8_t padRawBytes[2][20];
-static uint8_t padRawLen[2] = {0, 0};
+static uint32_t padRaw = 0;
+static uint8_t padRawBytes[20];
+static uint8_t padRawLen = 0;
 
 static void padNotify(NimBLERemoteCharacteristic* c, uint8_t* p, size_t n, bool) {
-  NimBLEClient* from = c ? c->getClient() : nullptr;
-  int i = from && from == padClient[0] ? 0 : from && from == padClient[1] ? 1 : -1;
-  if (i < 0 || !p) return;
+  if (!c || !p || c->getClient() != padClient) return;
   portENTER_CRITICAL(&padMux);
-  padRaw[i]++;
-  padRawLen[i] = n > 255 ? 255 : (uint8_t)n;
-  memcpy(padRawBytes[i], p, n < 20 ? n : 20);
+  padRaw++;
+  padRawLen = n > 255 ? 255 : (uint8_t)n;
+  memcpy(padRawBytes, p, n < 20 ? n : 20);
   portEXIT_CRITICAL(&padMux);
   bmo::PadReport rep;
   if (!bmo::parseXboxReport(p, n, rep)) return;
   portENTER_CRITICAL(&padMux);
-  PadState& s = padData[i];
-  s.x = rep.x;
-  s.y = rep.y;
-  s.rx = rep.rx;
-  s.ry = rep.ry;
-  s.hat = rep.hat;
-  s.buttons = rep.buttons;
-  s.at = millis();
-  s.reports++;
-  s.valid = true;
+  padData.x = rep.x;
+  padData.y = rep.y;
+  padData.rx = rep.rx;
+  padData.ry = rep.ry;
+  padData.hat = rep.hat;
+  padData.buttons = rep.buttons;
+  padData.at = millis();
+  padData.reports++;
+  padData.valid = true;
   portEXIT_CRITICAL(&padMux);
 }
 
 class PadLinkCallbacks : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient* c, int reason) override {
-    int i = c == padClient[0] ? 0 : c == padClient[1] ? 1 : -1;
-    if (i < 0) return;
+    if (c != padClient) return;
     portENTER_CRITICAL(&padMux);
-    padData[i] = PadState{};
+    padData = PadState{};
     portEXIT_CRITICAL(&padMux);
-    Serial.printf("P%d disconnected (reason %d)\n", i + 1, reason);
+    Serial.printf("Controller disconnected (reason %d)\n", reason);
   }
 };
 static PadLinkCallbacks padLinkCallbacks;
 
-// Last report while connected (menus, games).
-static PadState padLive(int i) {
+// Last report while connected (menus, games, driving).
+static PadState padLive() {
   PadState s;
   portENTER_CRITICAL(&padMux);
-  s = padData[i];
+  s = padData;
   portEXIT_CRITICAL(&padMux);
-  if (!padConnected(i) || !s.valid) s = PadState{};
+  if (!padConnected() || !s.valid) s = PadState{};
   return s;
 }
 
 // ---------------------------------------------------------------- BLE task
-static void pairFail(int i, const char* why) { snprintf(pairWhy[i], sizeof(pairWhy[i]), "%s", why); }
+static void pairFail(const char* why) { snprintf(pairWhy, sizeof(pairWhy), "%s", why); }
 
-static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
+static bool bindPad(const NimBLEAdvertisedDevice* dev) {
   if (!dev) return false;
-  if (padConnected(i)) return true;
-  if (!padClient[i]) {
-    padClient[i] = NimBLEDevice::createClient();
-    if (!padClient[i]) return false;
-    padClient[i]->setClientCallbacks(&padLinkCallbacks, false);
+  if (padConnected()) return true;
+  if (!padClient) {
+    padClient = NimBLEDevice::createClient();
+    if (!padClient) return false;
+    padClient->setClientCallbacks(&padLinkCallbacks, false);
   }
-  auto c = padClient[i];
+  auto c = padClient;
   c->setConnectTimeout(5000);
   c->setConnectionParams(12, 24, 0, 60);  // 15-30 ms interval; link loss noticed within 0.6 s
   if (!c->connect(dev)) {
-    pairFail(i, "could not connect: hold it closer and try again");
+    pairFail("could not connect: hold it closer and try again");
     return false;
   }
   if (!c->secureConnection()) {
-    pairFail(i, "it refused the secure link: hold pair again");
+    pairFail("it refused the secure link: hold pair again");
     c->disconnect();
     return false;
   }
   auto svc = c->getService("1812");
   if (!svc) {
-    pairFail(i, "no gamepad service: update it (Xbox Accessories)");
+    pairFail("no gamepad service: update it (Xbox Accessories)");
     c->disconnect();
     return false;
   }
@@ -123,7 +120,7 @@ static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
   // XboxSeriesXControllerESP32: "reading value is required for subscribe"): read every readable
   // value of the HID service first - the controller may send no input before that - then
   // subscribe to every report that can notify. padNotify keeps the ones that parse as the
-  // gamepad report (16+ bytes). V19.3 subscribed to one report only and read nothing.
+  // gamepad report (16+ bytes).
   for (auto chr : svc->getCharacteristics(true)) {
     if (!chr->canRead()) continue;
     if (!chr->readValue().size()) chr->readValue();
@@ -133,28 +130,28 @@ static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
     if (chr->getUUID() == NimBLEUUID("2a4d") && chr->canNotify() && chr->subscribe(true, padNotify)) subscribed++;
   }
   if (!subscribed) {
-    pairFail(i, "no input reports: update it (Xbox Accessories)");
+    pairFail("no input reports: update it (Xbox Accessories)");
     c->disconnect();
     return false;
   }
-  Serial.printf("P%d: %d input reports subscribed\n", i + 1, subscribed);
-  padAddress[i] = dev->getAddress().toString().c_str();
+  Serial.printf("Controller: %d input reports subscribed\n", subscribed);
+  padAddress = dev->getAddress().toString().c_str();
   Preferences prefs;
-  if (prefs.begin("bmo18pads", false)) {
-    prefs.putString(i ? "p2" : "p1", padAddress[i]);
+  if (prefs.begin("bmo18pads", false)) {  // the same key as before, so a paired controller is kept
+    prefs.putString("p1", padAddress);
     prefs.end();
   }
-  padKnown[i] = true;
+  padKnown = true;
   return true;
 }
 
 // knownOnly: reconnect the saved address; otherwise pair the one Xbox that is advertising.
-static bool pairPad(int i, bool knownOnly) {
+static bool pairPad(bool knownOnly) {
   auto scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
   scan->setMaxResults(35);
   scan->clearResults();
-  if (!knownOnly) Serial.printf("P%d: scanning 4.5 s - hold the Xbox pair button until it blinks fast\n", i + 1);
+  if (!knownOnly) Serial.println("Controller: scanning 4.5 s - hold the Xbox pair button until it blinks fast");
   NimBLEScanResults results = scan->getResults(knownOnly ? 3000 : 4500, false);
   int matches = 0;
   const NimBLEAdvertisedDevice* candidate = nullptr;
@@ -163,22 +160,20 @@ static bool pairPad(int i, bool knownOnly) {
     if (!d) continue;
     String name = d->getName().c_str(), addr = d->getAddress().toString().c_str();
     name.toLowerCase();
-    if (addr == padAddress[1 - i]) continue;  // the other player's controller
-    bool match = knownOnly ? (padAddress[i].length() && addr == padAddress[i]) : name.indexOf("xbox") >= 0;
+    bool match = knownOnly ? (padAddress.length() && addr == padAddress) : name.indexOf("xbox") >= 0;
     if (!knownOnly && name.indexOf("xbox") >= 0)
-      Serial.printf("P%d: found \"%s\" %s signal %d dBm%s\n", i + 1, d->getName().c_str(), addr.c_str(), d->getRSSI(),
-                    addr == padAddress[1 - i] ? " (already the other player's)" : "");
+      Serial.printf("Controller: found \"%s\" %s signal %d dBm\n", d->getName().c_str(), addr.c_str(), d->getRSSI());
     if (match) {
       candidate = d;
       ++matches;
     }
   }
-  if (matches == 0) pairFail(i, "no Xbox in pairing mode found (logo must flash fast)");
-  else if (matches > 1) pairFail(i, "more than one Xbox in pairing mode: one at a time");
-  bool ok = matches == 1 && bindPad(i, candidate);
+  if (matches == 0) pairFail("no Xbox in pairing mode found (logo must flash fast)");
+  else if (matches > 1) pairFail("more than one Xbox in pairing mode: one at a time");
+  bool ok = matches == 1 && bindPad(candidate);
   scan->clearResults();
-  if (ok) Serial.printf("P%d %s - check with PADSTATUS\n", i + 1, knownOnly ? "reconnected" : "paired");
-  else if (!knownOnly) Serial.printf("P%d pairing failed: %s\n", i + 1, pairWhy[i]);
+  if (ok) Serial.printf("Controller %s - check with PADSTATUS\n", knownOnly ? "reconnected" : "paired");
+  else if (!knownOnly) Serial.printf("Controller pairing failed: %s\n", pairWhy);
   return ok;
 }
 
@@ -188,22 +183,19 @@ static void bleTask(void*) {
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   Preferences p;
   if (p.begin("bmo18pads", true)) {
-    padAddress[0] = p.getString("p1", "");
-    padAddress[1] = p.getString("p2", "");
+    padAddress = p.getString("p1", "");
     p.end();
   }
-  padKnown[0] = padAddress[0].length() > 0;
-  padKnown[1] = padAddress[1].length() > 0;
+  padKnown = padAddress.length() > 0;
   bleReady = true;
   for (;;) {
     uint8_t req;
     if (xQueueReceive(bleQueue, &req, portMAX_DELAY) != pdTRUE) continue;
-    int i = req & 1;
-    bool reconnect = (req & 0xF0) == BLE_RECONNECT;
+    bool reconnect = req == BLE_RECONNECT;
     bleBusy = true;
-    if (!reconnect) pairState[i] = 1;
-    bool ok = pairPad(i, reconnect);
-    if (!reconnect) pairState[i] = ok ? 2 : 3;
+    if (!reconnect) pairState = 1;
+    bool ok = pairPad(reconnect);
+    if (!reconnect) pairState = ok ? 2 : 3;
     bleBusy = false;
   }
 }
@@ -213,33 +205,30 @@ static bool startBle() {
   return bleQueue && xTaskCreatePinnedToCore(bleTask, "BMO-ble", 8192, nullptr, 1, nullptr, 0) == pdPASS;
 }
 
-static bool requestPair(int i, bool reconnectOnly) {
+static bool requestPair(bool reconnectOnly) {
   if (!bleQueue || bleBusy) return false;
-  uint8_t req = (reconnectOnly ? BLE_RECONNECT : BLE_PAIR) | (i & 1);
+  uint8_t req = reconnectOnly ? BLE_RECONNECT : BLE_PAIR;
   return xQueueSend(bleQueue, &req, 0) == pdTRUE;
 }
 
-static void printPads() {
-  for (int i = 0; i < 2; i++) {
-    PadState p = padLive(i);
-    uint32_t raw;
-    uint8_t len, bytes[20];
-    portENTER_CRITICAL(&padMux);
-    raw = padRaw[i];
-    len = padRawLen[i];
-    memcpy(bytes, padRawBytes[i], sizeof(bytes));
-    portEXIT_CRITICAL(&padMux);
-    Serial.printf("P%d connected=%d reports=%lu age=%ldms x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x | raw=%lu", i + 1,
-                  padConnected(i), (unsigned long)p.reports, p.valid ? (long)(millis() - p.at) : -1L, p.x, p.y, p.rx,
-                  p.ry, p.hat, p.buttons, (unsigned long)raw);
-    if (raw) {
-      Serial.printf(" last=%u bytes:", len);
-      for (int b = 0; b < len && b < 20; b++) Serial.printf(" %02x", bytes[b]);
-    }
-    Serial.println();
+static void printPad() {
+  PadState p = padLive();
+  uint32_t raw;
+  uint8_t len, bytes[20];
+  portENTER_CRITICAL(&padMux);
+  raw = padRaw;
+  len = padRawLen;
+  memcpy(bytes, padRawBytes, sizeof(bytes));
+  portEXIT_CRITICAL(&padMux);
+  Serial.printf("Controller connected=%d reports=%lu age=%ldms x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x | raw=%lu",
+                padConnected(), (unsigned long)p.reports, p.valid ? (long)(millis() - p.at) : -1L, p.x, p.y, p.rx, p.ry,
+                p.hat, p.buttons, (unsigned long)raw);
+  if (raw) {
+    Serial.printf(" last=%u bytes:", len);
+    for (int b = 0; b < len && b < 20; b++) Serial.printf(" %02x", bytes[b]);
   }
-  if (padConnected(0) || padConnected(1))
-    Serial.println("(press a button first: the controller sends a report only when something changes)");
+  Serial.println();
+  if (padConnected()) Serial.println("(press a button first: the controller sends a report only when something changes)");
 }
 
 // ---------------------------------------------------------------- driving
@@ -332,7 +321,7 @@ static bool canArm(String& why) {
   if (!BMO_MOTOR_TEST_ENABLED) why = "motors disabled in LocalConfig.h";
   else if (!pwmReady || !motorTaskReady) why = "motor driver not ready";
   else if (!rangeFresh()) why = "distance sensor not working (DIST)";
-  else if (!padConnected(0)) why = "controller 1 not connected";
+  else if (!padConnected()) why = "controller not connected";
   else return true;
   return false;
 }
@@ -383,11 +372,11 @@ static void updateDrive() {
     if (!rangeRecovering()) disarmDrive("distance sensor not working");
     return;
   }
-  if (!padConnected(0)) {
-    disarmDrive("controller 1 disconnected");
+  if (!padConnected()) {
+    disarmDrive("controller disconnected");
     return;
   }
-  PadState p = padLive(0);
+  PadState p = padLive();
   if (!p.valid) {  // no report yet: stop, stay armed
     motorRequest.store(0);
     return;

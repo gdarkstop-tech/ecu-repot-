@@ -1,5 +1,5 @@
 // BMO V19: one firmware for the ESP32-S3 N16R8 robot (AI voice in English and Arabic, face,
-// menus, 7 games, Xbox controllers, camera photos, supervised driving).
+// menus, 3 games, one Xbox controller, camera photos, supervised driving).
 // Built and checked with Arduino ESP32 core 4.0.0 (also written for 3.x), LovyanGFX 1.3.1,
 // NimBLE-Arduino 2.x, ArduinoJson 7.x, Adafruit_VL53L0X, U8g2 (Arabic font only).
 // Board: ESP32S3 Dev Module, Flash 16MB, PSRAM OPI, partition "16M Flash (3MB APP/9.9MB FATFS)",
@@ -12,7 +12,7 @@
 // 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
 // answers are printed in the Serial Monitor only.
 #define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.5"
+#define BMO_VERSION "19.6"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -266,7 +266,7 @@ void setup() {
   randomSeed(esp_random());
   nextBlinkAt = millis() + 3000;
   wifiStart();
-  Serial.printf("BMO %s ready, microphone OFF (hold Talk 1 s, or press Mute, to turn it on)\n", BMO_VERSION);
+  Serial.printf("BMO %s ready, microphone OFF (hold Talk 1 s to turn it on)\n", BMO_VERSION);
   Serial.printf("screen=%d buttons=%d mic=%d speaker=%d range=%d pwm=%d motorSafety=%d bluetooth=%d\n", screenReady,
                 buttonsOk, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, bleOk);
   if (!BMO_WIFI_SSID[0] || !BMO_DEVICE_TOKEN[0])

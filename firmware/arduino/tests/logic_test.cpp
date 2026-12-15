@@ -92,6 +92,15 @@ int main() {
   rep[12] = 9;
   CHECK(!parseXboxReport(rep, 16, pr));
 
+  // base64 (speech test audio)
+  {
+    uint8_t out[16];
+    CHECK(base64Decode("SGVsbG8h", 8, out, sizeof(out)) == 6 && !memcmp(out, "Hello!", 6));
+    CHECK(base64Decode("AAEC/w==", 8, out, sizeof(out)) == 4 && out[0] == 0 && out[1] == 1 && out[2] == 2 && out[3] == 255);
+    CHECK(base64Decode("A?==", 4, out, sizeof(out)) == -1);
+    CHECK(base64Decode("SGVsbG8h", 8, out, 3) == -1);
+  }
+
   // end of speech: quiet room 40, speech 1500 for 1 s, then quiet
   {
     SpeechEnd vad;

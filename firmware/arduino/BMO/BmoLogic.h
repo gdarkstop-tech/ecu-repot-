@@ -267,4 +267,35 @@ int wrapLines(const char* s, bool rtl, int maxWidth, Measure measure, Span* out,
   return lines;
 }
 
+// ---------------------------------------------------------------- base64 (the speech test's audio)
+// Decodes standard base64 (A-Z a-z 0-9 + /, '=' padding). Returns the bytes written, or -1 for
+// a bad character or a too small buffer.
+inline long base64Decode(const char* src, size_t len, uint8_t* dst, size_t cap) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  size_t out = 0;
+  uint32_t acc = 0;
+  int bits = 0;
+  for (size_t i = 0; i < len; i++) {
+    char c = src[i];
+    if (c == '=') break;
+    int v = val(c);
+    if (v < 0) return -1;
+    acc = (acc << 6) | (uint32_t)v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (out >= cap) return -1;
+      dst[out++] = (uint8_t)(acc >> bits);
+    }
+  }
+  return (long)out;
+}
+
 }  // namespace bmo
