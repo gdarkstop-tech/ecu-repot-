@@ -8,12 +8,47 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.4: 1,546,183 B flash (49 %), 69,024 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.5: 1,549,967 B flash (49 %), 70,272 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
 | Host unit tests: `tests/logic_test.cpp` (69 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+
+## V19.5: games, driving, and why pairing fails
+
+**Games** (Connect Four and Ping Pong are kept exactly as they were, as asked):
+
+| Game | Before | Now |
+|---|---|---|
+| XO, Memory | moving the cursor recoloured two whole squares: ~0.25 s per move | the cursor is a yellow frame around the square: ~6x fewer pixels. Face-up Memory cards are light blue so the letter is readable |
+| Tank Battle | each moving tank erased its whole 39x39 box: ~100 ms per 100 ms tick | only the strip the tank left behind and its old barrel |
+| Snake | drew its 240 empty squares over the already dark screen at the start (~1.9 s) | skipped |
+| Chess, XO, Snake, Memory, Tank | nothing repaired the screen during a game | the game is drawn off-screen every 0.5 s and 5 rows of it are sent (one row per window, ~60 ms); the whole screen is repaired every 32 s |
+
+`tests/game_draw_test.cpp` plays every game for 12 x 1,500 frames with random input and
+compares the fast drawing with a full redraw, pixel by pixel, after every frame: all pass. It found
+three bugs that were fixed before release (a paddle covering a still ball, an erased tank box
+cutting the other tank's barrel, two touching tanks redrawn in the wrong order).
+
+`AUTORESET` now defaults to 60 s: at 15 s the full screen restart (~4.5 s with a white flash) ran a
+third of the time, which looks like freezing. `AUTORESET 15` still sets 15 s.
+
+**Driving.** The wheels did not turn. Two causes in the code:
+
+- Driving used only controller reports newer than 0.3 s. An Xbox controller reports only changes,
+  so with LB and the stick held still the wheels stopped after 0.3 s. Driving now uses the last
+  report while the controller is connected. Losing the controller is caught by the Bluetooth link
+  timeout (0.6 s), and driving stops after 2 s without any report ("move the stick a little").
+  LB deadman, centred stick, Stop button, obstacle stop and the motor task's 150 ms lease are unchanged.
+- The top power was 49 % (125/255, inherited from V18), which small gear motors may not start on.
+  `SPEED <20-100>` (saved) sets it; the default 50 % gives the same power as before.
+- `WHEELS`: the motor driver alone, without the controller or the laser (wheels lifted): left wheel
+  forward 1 s, then right wheel 1 s, at the `SPEED` setting. Stop ends it.
+
+**Pairing** now says why it failed, on the screen and in the Serial Monitor: every Xbox found
+(name, address, signal), and the step that failed (none in pairing mode, more than one, could not
+connect, refused the secure link, no gamepad service, no input reports).
 
 ## V19.4: controller connected but no input (`reports=0`)
 
@@ -173,7 +208,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.4 starting (last restart: ...)`, `BMO 19.4 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 19.5 starting (last restart: ...)`, `BMO 19.5 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: hold Talk 1 s (or press Mute) → "Microphone on: press Talk" (face changes from
@@ -228,7 +263,7 @@ speed, and the `MIC ... floor=` values when quiet and when talking.
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..7 [2P] [EASY|HARD]` · `UP DOWN LEFT RIGHT A B X Y PAUSE STATS` ·
-`PAIR1 PAIR2 PADSTATUS PADTEST` · `DRIVE ARM DISARM DIST FLIPA FLIPB` · `PHOTO` · `SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>`
+`PAIR1 PAIR2 PADSTATUS PADTEST` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>`
 
 ## Files
 

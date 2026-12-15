@@ -16,7 +16,7 @@ static bool blinkClosed = false;
 static String pendingMsg;
 static bool pendingMsgSet = false;
 static uint32_t lastPadRetry = 0, lastHeal = 0, lastReassert = 0;
-static int healBand = 0;
+static int healBand = 0, gameBand = 0;
 static int shownPair[2] = {0, 0};
 static uint16_t prevButtons[2] = {0, 0};
 static int prevDir[2] = {0, 0};
@@ -267,7 +267,7 @@ static void updatePage() {
     if (st == shownPair[i]) continue;
     shownPair[i] = st;
     if (st == 2) uiMessage("Controller " + String(i + 1) + " paired");
-    if (st == 3) uiMessage("Controller " + String(i + 1) + ": pairing failed");
+    if (st == 3) uiMessage("Controller " + String(i + 1) + " failed: " + String(pairWhy[i]));
     if (page == PAGE_SETTINGS && i < tileCount) slots[1 + i].set(settingLabel(i), INK, MINT);
   }
 }
@@ -314,7 +314,22 @@ static void screenMaintenance() {
     lastReassert = now;
     reassertPanel();
   }
-  if (!cfg.heal || game >= 0 || photoOnScreen || shownPage != page || now - lastHeal < 1500) return;
+  if (game >= 0) {  // during a game: 5 rows every 0.5 s (a ~60 ms pause), the whole screen in 32 s
+    if (game == 3 || game == 4) return;  // Connect Four and Ping Pong: kept exactly as they were
+    if (!cfg.heal || now - lastHeal < 500 || !renderGameToCanvas()) return;
+    lastHeal = now;
+    int g0 = gameBand * 5;
+    gameBand = (gameBand + 1) % 64;
+    tft.startWrite();
+    for (int y = g0; y < g0 + 5; y++) {
+      tft.setClipRect(0, y, 480, 1);
+      canvas.pushSprite(&tft, 0, 0);
+    }
+    tft.endWrite();
+    tft.clearClipRect();
+    return;
+  }
+  if (!cfg.heal || photoOnScreen || shownPage != page || now - lastHeal < 1500) return;
   lastHeal = now;
   int y0 = healBand * 20;
   healBand = (healBand + 1) % 16;
@@ -775,7 +790,7 @@ static void printStatus() {
   Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d heal=%d | heap=%u psram=%u\n", langName(cfg.lang),
                 arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.heal, (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram());
-  Serial.printf("screen full restart every %d s (0 = off) | last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", cfg.autoReset, restartWhy,
+  Serial.printf("top speed %d%% | screen full restart every %d s (0 = off) | last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", cfg.driveSpeed, cfg.autoReset, restartWhy,
                 (unsigned)restartCount, (unsigned long)(millis() / 1000));
   Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING",
                 BMO_DEVICE_TOKEN[0] ? "set" : "MISSING", cameraConfigured() ? "set" : "not set",
@@ -789,7 +804,7 @@ static void printHelp() {
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS PADTEST\n"
-      "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>\n"
+      "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>\n"
       "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
 }
 
@@ -871,6 +886,15 @@ static void command(String cmd) {
     if (driveMode) uiInput(0, 0, PX, 0);
     else Serial.println("Send DRIVE first");
   } else if (up == "DISARM") disarmDrive("DISARM command");
+  else if (up == "WHEELS") {
+    String why;
+    if (startWheelTest(why)) Serial.printf("WHEELS: left wheel 1 s, then right wheel 1 s, at %d%% (wheels lifted!). Stop ends it.\n", cfg.driveSpeed);
+    else Serial.println("WHEELS: cannot start: " + why);
+  } else if (up.startsWith("SPEED ")) {
+    cfg.driveSpeed = constrain(arg(6).toInt(), 20, 100);
+    saveSettings();
+    Serial.printf("TOP SPEED %d%% power (saved)\n", cfg.driveSpeed);
+  }
   else if (up == "FLIPA" || up == "FLIPB") {
     disarmDrive("wheel direction changed");
     bool& r = up == "FLIPA" ? reverseA : reverseB;

@@ -14,7 +14,8 @@ struct BmoSettings {
   int spiMHz = 1;                      // screen SPI clock; 1 MHz is the proven value
   bool vad = true;                     // stop listening when the child stops talking
   bool heal = true;                    // repaint the screen slowly in bands (fixes stray pixels)
-  int autoReset = 15;                  // full screen restart every N seconds (0 = off)
+  int autoReset = 60;                  // full screen restart every N seconds (0 = off)
+  int driveSpeed = 50;                 // top wheel power in percent (50 = the V18/V19 limit)
 };
 static BmoSettings cfg;
 
@@ -27,7 +28,8 @@ static void loadSettings() {
   cfg.spiMHz = constrain(p.getInt("spi", 1), 1, 20);
   cfg.vad = p.getBool("vad", true);
   cfg.heal = p.getBool("heal", true);
-  cfg.autoReset = constrain(p.getInt("areset", 15), 0, 600);
+  cfg.autoReset = constrain(p.getInt("areset", 60), 0, 600);
+  cfg.driveSpeed = constrain(p.getInt("speed", 50), 20, 100);
   p.end();
 }
 
@@ -41,6 +43,7 @@ static void saveSettings() {
   p.putBool("vad", cfg.vad);
   p.putBool("heal", cfg.heal);
   p.putInt("areset", cfg.autoReset);
+  p.putInt("speed", cfg.driveSpeed);
   p.end();
 }
 

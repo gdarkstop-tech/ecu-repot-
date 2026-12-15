@@ -36,15 +36,214 @@ static void botMove(){if(game<0||modeChoice||player!=2||winner||paused)return;if
 static void realGame(const PadState& p,const PadState& q,uint16_t e1,uint16_t e2){if(game<0||winner||paused)return;uint32_t now=millis();if(game==5&&memoryUntil&&int32_t(now-memoryUntil)>=0){memoryUntil=0;firstCard=secondCard=-1;if(modeChoice)player=3-player;gameDirty=true;}if(game==2){if(now-gameTick<(uint32_t)max(80,230-scoreA*8))return;gameTick=now;dirX=nextX;dirY=nextY;int x=snakeX[0]+dirX,y=snakeY[0]+dirY;bool eat=x==foodX&&y==foodY;if(x<0||x>=20||y<0||y>=12){finishGame(2);return;}for(int i=0;i<snakeLen-(eat?0:1);i++)if(x==snakeX[i]&&y==snakeY[i]){finishGame(2);return;}if(eat&&snakeLen<120)snakeLen++;for(int i=snakeLen-1;i>0;i--){snakeX[i]=snakeX[i-1];snakeY[i]=snakeY[i-1];}snakeX[0]=x;snakeY[0]=y;if(eat){scoreA++;if(scoreA>bestSnake){bestSnake=scoreA;saveStats();}spawnFood();}gameDirty=true;}
  if(game==4){if((e1&PA)||(modeChoice&&(e2&PA)))pongServe=true;if(!pongServe)return;}if(game==4&&now-gameTick>=90){gameTick=now;if(modeChoice&&(!p.valid||!q.valid))return;int v=p.y/5000,w=modeChoice?q.y/5000:constrain((ballY-paddle[1])/3,-5,5);paddle[0]=constrain(paddle[0]+v*3,92,265);paddle[1]=constrain(paddle[1]+w*3,92,265);ballX+=ballDX*2;ballY+=ballDY*2;if(ballY<66||ballY>291){ballDY=-ballDY;ballY=constrain(ballY,66,291);}if(ballDX<0&&ballX<=28&&ballX>=15&&abs(ballY-paddle[0])<35)ballDX=abs(ballDX);if(ballDX>0&&ballX>=452&&ballX<=465&&abs(ballY-paddle[1])<35)ballDX=-abs(ballDX);if(ballX<8||ballX>472){if(ballX<8)scoreB++;else scoreA++;if(scoreA>=7||scoreB>=7)finishGame(scoreA>=7?1:2);ballX=240;ballY=175;ballDX=-ballDX;pongServe=false;}gameDirty=true;}
  if(game==6){if(!p.valid||!q.valid)return;const PadState pads[]={p,q};uint16_t edges[]={e1,e2};for(int i=0;i<2;i++)if((edges[i]&PA)&&!shots[i].live){shots[i]={tankX[i],tankY[i],tankDX[i],tankDY[i],true};}if(now-gameTick<100)return;gameTick=now;for(int i=0;i<2;i++){int dx=abs(pads[i].x)>9000?(pads[i].x>0?1:-1):0,dy=abs(pads[i].y)>9000?(pads[i].y>0?1:-1):0;if(dx||dy){tankDX[i]=dx;tankDY[i]=dy;tankX[i]=constrain(tankX[i]+dx*8,20,460);tankY[i]=constrain(tankY[i]+dy*8,70,290);}if(shots[i].live){auto &s=shots[i];s.x+=s.dx*15;s.y+=s.dy*15;if(s.x<0||s.x>=480||s.y<50||s.y>=310)s.live=false;else if(abs(s.x-tankX[1-i])<18&&abs(s.y-tankY[1-i])<18){s.live=false;if(i==0)scoreA++;else scoreB++;if(scoreA>=5||scoreB>=5)finishGame(scoreA>=5?1:2);}}}gameDirty=true;}}
-static int cellCache[240];static String oldHeader;static TextSlot gameStat;
-static int oldBallX=-100,oldBallY=-100,oldPaddle[2]={-100,-100},oldTankX[2]={-100,-100},oldTankY[2]={-100,-100},oldShotX[2]={-100,-100},oldShotY[2]={-100,-100};
-static void drawGame(){if(!screenReady||game<0||!gameDirty)return;gameDirty=false;if(gameFull){fillRows(BG);gameFull=false;for(int i=0;i<240;i++)cellCache[i]=-999;oldHeader="";gameStat.shown="";gameStat.place(8,26,2);oldBallX=-100;oldPaddle[0]=oldPaddle[1]=-100;oldTankX[0]=oldTankX[1]=oldShotX[0]=oldShotX[1]=-100;}
- String stat=game==2?"Score "+String(scoreA)+" Best "+String(bestSnake)+" x"+String(1+scoreA/5):game==4||game==6?String(scoreA)+" : "+String(scoreB)+(game==4&&!pongServe?"  A: serve":""):game==5?"Pairs "+String(scoreA+scoreB)+"/6  Moves "+String(moves):game==0?String("Turn: ")+(player==1?"White (you)":(modeChoice?"Black":"Black (BMO)")):"Turn: P"+String(player);if(stat!=oldHeader){if(!oldHeader.length()){label(8,5,gameNames[game],2,MINT);label(348,5,"B: menu",2);}gameStat.set(stat,WHITE,BG);oldHeader=stat;}
- if(game==0){for(int i=0;i<64;i++){int code=chess.b[i]+8+(i==cursor?32:0)+(i==selectedSquare?64:0);if(cellCache[i]==code)continue;cellCache[i]=code;int x=104+(i%8)*32,y=52+i/8*32;tft.fillRect(x,y,32,32,((i%8+i/8)&1)?SOFT:MINT);if(i==cursor||i==selectedSquare)tft.drawRect(x,y,32,32,YELLOW);if(chess.b[i]){const char* names=" PNBRQK";tft.setFont(&fonts::Font0);tft.setTextColor(chess.b[i]>0?WHITE:INK);tft.setTextSize(3);tft.setCursor(x+7,y+4);tft.print(names[abs(chess.b[i])]);}}}
- if(game==1){for(int i=0;i<9;i++){int code=board[i]+(i==cursor?8:0);if(cellCache[i]==code)continue;cellCache[i]=code;int x=126+i%3*76,y=57+i/3*76;tft.fillRoundRect(x,y,70,70,8,i==cursor?BLUE:SOFT);if(board[i])label(x+21,y+15,board[i]==1?"X":"O",4,board[i]==1?YELLOW:MINT);}}
- if(game==3){for(int i=0;i<42;i++){int code=board[i]+(i%7==cursor&&i<7?8:0);if(cellCache[i]==code)continue;cellCache[i]=code;int x=100+i%7*40,y=62+i/7*40;tft.fillCircle(x+20,y+19,17,board[i]==1?YELLOW:board[i]==2?RED:SOFT);if(i%7==cursor&&i<7)tft.drawRect(x,y-6,40,40,WHITE);else if(i<7)tft.drawRect(x,y-6,40,40,BG);}}
- if(game==5){const char* chars="ABCDEF";for(int i=0;i<12;i++){int x=64+i%4*88,y=55+i/4*82;bool show=matched[i]||i==firstCard||i==secondCard;int code=cards[i]+(show?8:0)+(matched[i]?16:0)+(i==cursor?32:0);if(cellCache[i]==code)continue;cellCache[i]=code;tft.fillRoundRect(x,y,80,72,8,matched[i]?MINT:i==cursor?BLUE:SOFT);label(x+27,y+22,show?String(chars[cards[i]]):"?",3,show?INK:WHITE);} }
- if(game==2){for(int y=0;y<12;y++)for(int x=0;x<20;x++){uint16_t color=BG;if(x==foodX&&y==foodY)color=RED;for(int j=0;j<snakeLen;j++)if(snakeX[j]==x&&snakeY[j]==y){color=j?MINT:YELLOW;break;}if(cellCache[y*20+x]!=color){cellCache[y*20+x]=color;tft.fillRect(40+x*20,60+y*20,18,18,color);}}}
- if(game==4){if(oldBallX>=0)tft.fillCircle(oldBallX,oldBallY,6,BG);for(int i=0;i<2;i++){int x=i?455:14;if(oldPaddle[i]>=0)tft.fillRect(x,oldPaddle[i]-31,11,62,BG);tft.fillRect(x,paddle[i]-31,11,62,MINT);oldPaddle[i]=paddle[i];}tft.fillCircle(ballX,ballY,6,YELLOW);oldBallX=ballX;oldBallY=ballY;}
- if(game==6){for(int i=0;i<2;i++){if(oldTankX[i]>=0)tft.fillRect(oldTankX[i]-19,oldTankY[i]-19,39,39,BG);if(oldShotX[i]>=0)tft.fillCircle(oldShotX[i],oldShotY[i],5,BG);}for(int i=0;i<2;i++){tft.fillRect(tankX[i]-12,tankY[i]-12,24,24,i?RED:MINT);tft.drawLine(tankX[i],tankY[i],tankX[i]+tankDX[i]*18,tankY[i]+tankDY[i]*18,WHITE);oldTankX[i]=tankX[i];oldTankY[i]=tankY[i];oldShotX[i]=-100;if(shots[i].live){tft.fillCircle(shots[i].x,shots[i].y,5,YELLOW);oldShotX[i]=shots[i].x;oldShotY[i]=shots[i].y;}}}
- if(winner||paused){tft.fillRect(48,137,384,48,INK);label(60,150,winner?(winner==3?"Draw! A: replay":"P"+String(winner)+" wins! A: replay"):"Paused - Menu to resume",2,YELLOW);}}
+// ---------------------------------------------------------------- drawing
+// What is on the screen now, so a frame sends only what changed (1 MHz: ~24 us per pixel).
+// V19.5: a moving tank sends only the strip it left behind (V19.4: its whole 39x39 box, so a
+// frame took ~100 ms of a 100 ms tick); XO and Memory show the cursor as a yellow frame around
+// the square (V19.4 recoloured two whole squares, ~0.25 s per move); Snake no longer draws its
+// 240 empty squares over the already dark screen at the start (~1.9 s). Ping Pong and
+// Connect Four draw exactly as before.
+struct GameView {
+  int cellCache[240];
+  String header;
+  TextSlot stat;
+  int ballX = -100, ballY = -100;
+  int paddle[2] = {-100, -100};
+  int tankX[2] = {-100, -100}, tankY[2] = {-100, -100}, tankDX[2] = {0, 0}, tankDY[2] = {0, 0};
+  int shotX[2] = {-100, -100}, shotY[2] = {-100, -100};
+  int cursorFrame = -1;  // XO / Memory: the square the yellow frame is around
+};
+static GameView view;
+
+static void drawTanks() {
+  for (int i = 0; i < 2; i++)
+    if (view.shotX[i] >= 0) G->fillCircle(view.shotX[i], view.shotY[i], 5, BG);
+  bool need[2], erase[2];
+  for (int i = 0; i < 2; i++) {
+    bool first = view.tankX[i] < 0;
+    bool moved = !first && (view.tankX[i] != tankX[i] || view.tankY[i] != tankY[i] || view.tankDX[i] != tankDX[i] ||
+                            view.tankDY[i] != tankDY[i]);
+    bool shotCut = false;  // an erased shot may have cut into this tank
+    for (int k = 0; k < 2; k++)
+      if (view.shotX[k] >= 0 && abs(view.shotX[k] - tankX[i]) < 26 && abs(view.shotY[k] - tankY[i]) < 26) shotCut = true;
+    need[i] = first || moved || shotCut;
+    erase[i] = moved;
+  }
+  for (int i = 0; i < 2; i++)  // erasing one tank's old box (+-19) may cut into the other tank or its barrel (+-18)
+    if (erase[i] && abs(view.tankX[i] - tankX[1 - i]) < 38 && abs(view.tankY[i] - tankY[1 - i]) < 38) need[1 - i] = true;
+  if ((need[0] || need[1]) && abs(tankX[0] - tankX[1]) < 38 && abs(tankY[0] - tankY[1]) < 38)
+    need[0] = need[1] = true;  // touching tanks: redraw both, in the usual order (tank 2 on top)
+  for (int i = 0; i < 2; i++) {
+    if (!erase[i]) continue;
+    int ox = view.tankX[i], oy = view.tankY[i], nx = tankX[i], ny = tankY[i];
+    G->drawLine(ox, oy, ox + view.tankDX[i] * 18, oy + view.tankDY[i] * 18, BG);  // old barrel
+    if (abs(nx - ox) >= 24 || abs(ny - oy) >= 24) {
+      G->fillRect(ox - 12, oy - 12, 24, 24, BG);  // no overlap: the whole old body
+    } else {  // only the strips of the old body that the new body does not cover
+      if (nx > ox) G->fillRect(ox - 12, oy - 12, nx - ox, 24, BG);
+      if (nx < ox) G->fillRect(nx + 12, oy - 12, ox - nx, 24, BG);
+      if (ny > oy) G->fillRect(ox - 12, oy - 12, 24, ny - oy, BG);
+      if (ny < oy) G->fillRect(ox - 12, ny + 12, 24, oy - ny, BG);
+    }
+  }
+  for (int i = 0; i < 2; i++) {
+    if (!need[i]) continue;
+    G->fillRect(tankX[i] - 12, tankY[i] - 12, 24, 24, i ? RED : MINT);
+    G->drawLine(tankX[i], tankY[i], tankX[i] + tankDX[i] * 18, tankY[i] + tankDY[i] * 18, WHITE);
+    view.tankX[i] = tankX[i];
+    view.tankY[i] = tankY[i];
+    view.tankDX[i] = tankDX[i];
+    view.tankDY[i] = tankDY[i];
+  }
+  for (int i = 0; i < 2; i++) {
+    view.shotX[i] = -100;
+    if (!shots[i].live) continue;
+    G->fillCircle(shots[i].x, shots[i].y, 5, YELLOW);
+    view.shotX[i] = shots[i].x;
+    view.shotY[i] = shots[i].y;
+  }
+}
+
+// XO / Memory cursor: a 3-pixel yellow frame in the gap around the square (4 columns for
+// Memory, 3 for XO), moved by erasing the old frame. Far fewer pixels than recolouring squares.
+static void cursorFrame(int i, int x0, int y0, int dx, int dy, int w, int h, uint16_t color) {
+  int cols = game == 5 ? 4 : 3, x = x0 + i % cols * dx, y = y0 + i / cols * dy;
+  for (int k = 1; k <= 3; k++) G->drawRect(x - k, y - k, w + 2 * k, h + 2 * k, color);
+}
+static void drawCursorFrame(int i, int x0, int y0, int dx, int dy, int w, int h) {
+  if (view.cursorFrame == i) return;
+  if (view.cursorFrame >= 0) cursorFrame(view.cursorFrame, x0, y0, dx, dy, w, h, BG);
+  cursorFrame(i, x0, y0, dx, dy, w, h, YELLOW);
+  view.cursorFrame = i;
+}
+
+// Draws the game through G (the screen, or the off-screen canvas for the repair).
+static void drawGame() {
+  if (!screenReady || game < 0 || !gameDirty) return;
+  gameDirty = false;
+  if (gameFull) {
+    if (G == &tft) fillRows(BG);
+    else G->fillScreen(BG);
+    gameFull = false;
+    view = GameView{};
+    for (int i = 0; i < 240; i++) view.cellCache[i] = game == 2 ? BG : -999;  // Snake: empty squares are already BG
+    view.stat.place(8, 26, 2);
+  }
+  String stat = game == 2 ? "Score " + String(scoreA) + " Best " + String(bestSnake) + " x" + String(1 + scoreA / 5)
+                : game == 4 || game == 6 ? String(scoreA) + " : " + String(scoreB) + (game == 4 && !pongServe ? "  A: serve" : "")
+                : game == 5 ? "Pairs " + String(scoreA + scoreB) + "/6  Moves " + String(moves)
+                : game == 0 ? String("Turn: ") + (player == 1 ? "White (you)" : (modeChoice ? "Black" : "Black (BMO)"))
+                            : "Turn: P" + String(player);
+  if (stat != view.header) {
+    if (!view.header.length()) {
+      label(8, 5, gameNames[game], 2, MINT);
+      label(348, 5, "B: menu", 2);
+    }
+    view.stat.set(stat, WHITE, BG);
+    view.header = stat;
+  }
+  int* cellCache = view.cellCache;
+  if (game == 0) {
+    for (int i = 0; i < 64; i++) {
+      int code = chess.b[i] + 8 + (i == cursor ? 32 : 0) + (i == selectedSquare ? 64 : 0);
+      if (cellCache[i] == code) continue;
+      cellCache[i] = code;
+      int x = 104 + (i % 8) * 32, y = 52 + i / 8 * 32;
+      G->fillRect(x, y, 32, 32, ((i % 8 + i / 8) & 1) ? SOFT : MINT);
+      if (i == cursor || i == selectedSquare) G->drawRect(x, y, 32, 32, YELLOW);
+      if (chess.b[i]) {
+        const char* names = " PNBRQK";
+        G->setFont(&fonts::Font0);
+        G->setTextColor(chess.b[i] > 0 ? WHITE : INK);
+        G->setTextSize(3);
+        G->setCursor(x + 7, y + 4);
+        G->print(names[abs(chess.b[i])]);
+      }
+    }
+  }
+  if (game == 1) {
+    for (int i = 0; i < 9; i++) {
+      int code = board[i];
+      if (cellCache[i] == code) continue;
+      cellCache[i] = code;
+      int x = 126 + i % 3 * 76, y = 57 + i / 3 * 76;
+      G->fillRoundRect(x, y, 70, 70, 8, SOFT);
+      if (board[i]) label(x + 21, y + 15, board[i] == 1 ? "X" : "O", 4, board[i] == 1 ? YELLOW : MINT);
+    }
+    drawCursorFrame(cursor, 126, 57, 76, 76, 70, 70);
+  }
+  if (game == 3) {
+    for (int i = 0; i < 42; i++) {
+      int code = board[i] + (i % 7 == cursor && i < 7 ? 8 : 0);
+      if (cellCache[i] == code) continue;
+      cellCache[i] = code;
+      int x = 100 + i % 7 * 40, y = 62 + i / 7 * 40;
+      G->fillCircle(x + 20, y + 19, 17, board[i] == 1 ? YELLOW : board[i] == 2 ? RED : SOFT);
+      if (i % 7 == cursor && i < 7) G->drawRect(x, y - 6, 40, 40, WHITE);
+      else if (i < 7) G->drawRect(x, y - 6, 40, 40, BG);
+    }
+  }
+  if (game == 5) {
+    const char* chars = "ABCDEF";
+    for (int i = 0; i < 12; i++) {
+      int x = 64 + i % 4 * 88, y = 55 + i / 4 * 82;
+      bool show = matched[i] || i == firstCard || i == secondCard;
+      int code = cards[i] + (show ? 8 : 0) + (matched[i] ? 16 : 0);
+      if (cellCache[i] == code) continue;
+      cellCache[i] = code;
+      G->fillRoundRect(x, y, 80, 72, 8, matched[i] ? MINT : show ? BLUE : SOFT);  // face up: light, readable
+      label(x + 27, y + 22, show ? String(chars[cards[i]]) : "?", 3, show ? INK : WHITE);
+    }
+    drawCursorFrame(cursor, 64, 55, 88, 82, 80, 72);
+  }
+  if (game == 2) {
+    for (int y = 0; y < 12; y++)
+      for (int x = 0; x < 20; x++) {
+        uint16_t color = BG;
+        if (x == foodX && y == foodY) color = RED;
+        for (int j = 0; j < snakeLen; j++)
+          if (snakeX[j] == x && snakeY[j] == y) {
+            color = j ? MINT : YELLOW;
+            break;
+          }
+        if (cellCache[y * 20 + x] != color) {
+          cellCache[y * 20 + x] = color;
+          G->fillRect(40 + x * 20, 60 + y * 20, 18, 18, color);
+        }
+      }
+  }
+  if (game == 4) {  // Ping Pong: drawn exactly as in V19 (it plays well; kept unchanged on purpose)
+    if (view.ballX >= 0) G->fillCircle(view.ballX, view.ballY, 6, BG);
+    for (int i = 0; i < 2; i++) {
+      int x = i ? 455 : 14;
+      if (view.paddle[i] >= 0) G->fillRect(x, view.paddle[i] - 31, 11, 62, BG);
+      G->fillRect(x, paddle[i] - 31, 11, 62, MINT);
+      view.paddle[i] = paddle[i];
+    }
+    G->fillCircle(ballX, ballY, 6, YELLOW);
+    view.ballX = ballX;
+    view.ballY = ballY;
+  }
+  if (game == 6) drawTanks();
+  if (winner || paused) {
+    G->fillRect(48, 137, 384, 48, INK);
+    label(60, 150, winner ? (winner == 3 ? "Draw! A: replay" : "P" + String(winner) + " wins! A: replay") : "Paused - Menu to resume", 2, YELLOW);
+  }
+}
+
+// The game drawn whole into the off-screen canvas (for the screen repair during a game). The
+// screen's own record of what it shows is kept, so the next frame still sends only changes.
+static bool renderGameToCanvas() {
+  if (game < 0 || gameFull || !canvasReady) return false;
+  static GameView keep;
+  keep = view;
+  bool dirty = gameDirty;
+  G = &canvas;
+  gameFull = gameDirty = true;
+  drawGame();
+  G = &tft;
+  view = keep;
+  gameDirty = dirty;
+  gameFull = false;
+  return true;
+}

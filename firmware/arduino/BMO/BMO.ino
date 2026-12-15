@@ -12,7 +12,7 @@
 // 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
 // answers are printed in the Serial Monitor only.
 #define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.4"
+#define BMO_VERSION "19.5"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>

@@ -99,6 +99,8 @@ class LovyanGFX {
 static lgfx::LovyanGFX tft;
 static lgfx::LovyanGFX* G = &tft;
 static bool screenReady = true;
+static lgfx::LovyanGFX canvas;  // the off-screen copy (only used by the screen repair)
+static bool canvasReady = false;
 
 // The same colours and text helpers as Display.h
 static uint16_t MINT, INK, SOFTINK, PINK, WHITE, BG, SOFT, YELLOW, RED, BLUE, GAMEMINT;
