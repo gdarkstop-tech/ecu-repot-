@@ -83,6 +83,12 @@ int main() {
   CHECK(parseXboxReport(rep, 16, pr));
   CHECK(pr.x == 0 && pr.y == 32767 && pr.hat == 3 && pr.buttons == 0x0849);  // A, X, LB, Menu
   CHECK(!parseXboxReport(rep, 15, pr));
+  {  // longer report (newer firmware): accepted, Share = byte 15 bit 0 -> bit 15
+    uint8_t rep17[17] = {0x00, 0x80, 0xff, 0xff, 0x00, 0x80, 0x00, 0x80, 0, 0, 0, 0, 3, 0x49, 0x08, 0x01, 0x00};
+    PadReport p17{};
+    CHECK(parseXboxReport(rep17, 17, p17));
+    CHECK(p17.hat == 3 && p17.buttons == (0x0849 | 0x8000));
+  }
   rep[12] = 9;
   CHECK(!parseXboxReport(rep, 16, pr));
 

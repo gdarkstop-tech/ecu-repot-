@@ -22,7 +22,6 @@ static const uint32_t PAD_FRESH_MS = 300;
 
 static PadState padData[2];
 static NimBLEClient* padClient[2] = {nullptr, nullptr};
-static NimBLERemoteCharacteristic* padReport[2] = {nullptr, nullptr};
 static portMUX_TYPE padMux = portMUX_INITIALIZER_UNLOCKED;
 static String padAddress[2];              // BLE task only
 static std::atomic<bool> padKnown[2];     // a paired address is saved
@@ -33,10 +32,23 @@ enum : uint8_t { BLE_PAIR = 0x10, BLE_RECONNECT = 0x20 };
 
 static bool padConnected(int i) { return padClient[i] && padClient[i]->isConnected(); }
 
+// Every report that arrives, understood or not, for PADSTATUS: if raw goes up but reports does
+// not, the controller sends a layout this code does not know (the bytes are printed).
+static uint32_t padRaw[2] = {0, 0};
+static uint8_t padRawBytes[2][20];
+static uint8_t padRawLen[2] = {0, 0};
+
 static void padNotify(NimBLERemoteCharacteristic* c, uint8_t* p, size_t n, bool) {
-  int i = c == padReport[0] ? 0 : c == padReport[1] ? 1 : -1;
+  NimBLEClient* from = c ? c->getClient() : nullptr;
+  int i = from && from == padClient[0] ? 0 : from && from == padClient[1] ? 1 : -1;
+  if (i < 0 || !p) return;
+  portENTER_CRITICAL(&padMux);
+  padRaw[i]++;
+  padRawLen[i] = n > 255 ? 255 : (uint8_t)n;
+  memcpy(padRawBytes[i], p, n < 20 ? n : 20);
+  portEXIT_CRITICAL(&padMux);
   bmo::PadReport rep;
-  if (i < 0 || !bmo::parseXboxReport(p, n, rep)) return;
+  if (!bmo::parseXboxReport(p, n, rep)) return;
   portENTER_CRITICAL(&padMux);
   PadState& s = padData[i];
   s.x = rep.x;
@@ -88,7 +100,6 @@ static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
     if (!padClient[i]) return false;
     padClient[i]->setClientCallbacks(&padLinkCallbacks, false);
   }
-  padReport[i] = nullptr;
   auto c = padClient[i];
   c->setConnectTimeout(5000);
   c->setConnectionParams(12, 24, 0, 60);  // 15-30 ms interval; link loss noticed within 0.6 s
@@ -102,28 +113,32 @@ static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
     c->disconnect();
     return false;
   }
-  // The gamepad input report: HID report characteristic whose Report Reference says id 1, input.
+  // As Windows does (and the ESP32 library this was checked against, asukiaaa's
+  // XboxSeriesXControllerESP32: "reading value is required for subscribe"): read every readable
+  // value of the HID service first - the controller may send no input before that - then
+  // subscribe to every report that can notify. padNotify keeps the ones that parse as the
+  // gamepad report (16+ bytes). V19.3 subscribed to one report only and read nothing.
   for (auto chr : svc->getCharacteristics(true)) {
-    if (chr->getUUID() != NimBLEUUID("2a4d") || !chr->canNotify()) continue;
-    auto d = chr->getDescriptor(NimBLEUUID("2908"));
-    if (!d) continue;
-    auto v = d->readValue();
-    if (v.size() != 2 || v.data()[0] != 1 || v.data()[1] != 1) continue;
-    padReport[i] = chr;
-    if (chr->subscribe(true, padNotify)) {
-      padAddress[i] = dev->getAddress().toString().c_str();
-      Preferences prefs;
-      if (prefs.begin("bmo18pads", false)) {
-        prefs.putString(i ? "p2" : "p1", padAddress[i]);
-        prefs.end();
-      }
-      padKnown[i] = true;
-      return true;
-    }
-    padReport[i] = nullptr;
+    if (!chr->canRead()) continue;
+    if (!chr->readValue().size()) chr->readValue();
   }
-  c->disconnect();
-  return false;
+  int subscribed = 0;
+  for (auto chr : svc->getCharacteristics(false)) {
+    if (chr->getUUID() == NimBLEUUID("2a4d") && chr->canNotify() && chr->subscribe(true, padNotify)) subscribed++;
+  }
+  if (!subscribed) {
+    c->disconnect();
+    return false;
+  }
+  Serial.printf("P%d: %d input reports subscribed\n", i + 1, subscribed);
+  padAddress[i] = dev->getAddress().toString().c_str();
+  Preferences prefs;
+  if (prefs.begin("bmo18pads", false)) {
+    prefs.putString(i ? "p2" : "p1", padAddress[i]);
+    prefs.end();
+  }
+  padKnown[i] = true;
+  return true;
 }
 
 // knownOnly: reconnect the saved address; otherwise pair the one Xbox that is advertising.
@@ -196,10 +211,24 @@ static bool requestPair(int i, bool reconnectOnly) {
 static void printPads() {
   for (int i = 0; i < 2; i++) {
     PadState p = padLive(i);
-    Serial.printf("P%d connected=%d reports=%lu age=%ldms x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x\n", i + 1,
+    uint32_t raw;
+    uint8_t len, bytes[20];
+    portENTER_CRITICAL(&padMux);
+    raw = padRaw[i];
+    len = padRawLen[i];
+    memcpy(bytes, padRawBytes[i], sizeof(bytes));
+    portEXIT_CRITICAL(&padMux);
+    Serial.printf("P%d connected=%d reports=%lu age=%ldms x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x | raw=%lu", i + 1,
                   padConnected(i), (unsigned long)p.reports, p.valid ? (long)(millis() - p.at) : -1L, p.x, p.y, p.rx,
-                  p.ry, p.hat, p.buttons);
+                  p.ry, p.hat, p.buttons, (unsigned long)raw);
+    if (raw) {
+      Serial.printf(" last=%u bytes:", len);
+      for (int b = 0; b < len && b < 20; b++) Serial.printf(" %02x", bytes[b]);
+    }
+    Serial.println();
   }
+  if (padConnected(0) || padConnected(1))
+    Serial.println("(press a button first: the controller sends a report only when something changes)");
 }
 
 // ---------------------------------------------------------------- driving

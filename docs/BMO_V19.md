@@ -8,12 +8,28 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.3: 1,545,579 B flash (49 %), 68,976 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.4: 1,546,183 B flash (49 %), 69,024 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
-| Host unit tests: `tests/logic_test.cpp` (67 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
+| Host unit tests: `tests/logic_test.cpp` (69 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+
+## V19.4: controller connected but no input (`reports=0`)
+
+On the robot: `P1 reconnected`, `connected=1`, but `reports=0`. Two causes are fixed, both checked
+against a working ESP32 Xbox library (asukiaaa's XboxSeriesXControllerESP32 and its report parser):
+
+- The report had to be **exactly** 16 bytes. The reference parser accepts 16 bytes **or more**
+  (byte 15 bit 0 = Share). A controller that sends a longer report connected, and then every
+  report was dropped. Now 16-64 bytes are accepted; Share is button bit 15 (`PADTEST` shows it).
+  Unit-tested with a 17-byte report (69 checks pass).
+- After connecting, BMO now reads every readable value of the controller's HID service before
+  subscribing ("reading value is required for subscribe" in the reference library), and
+  subscribes to every input report that can notify, not just one.
+- `PADSTATUS` now also prints `raw=` (every report that arrived, understood or not) and the last
+  report's bytes. `raw` going up while `reports` stays 0 means a layout BMO does not know: send
+  that line.
 
 ## V19.3: why there is no voice, voice on every page, automatic screen restart
 
@@ -157,7 +173,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.3 starting (last restart: ...)`, `BMO 19.3 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 19.4 starting (last restart: ...)`, `BMO 19.4 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: hold Talk 1 s (or press Mute) → "Microphone on: press Talk" (face changes from

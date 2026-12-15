@@ -657,10 +657,10 @@ static void uiInput(int dx, int dy, uint16_t edge, int who) {
 static bool padTestOn() { return padTestUntil && (int32_t)(millis() - padTestUntil) < 0; }
 
 static String buttonNames(uint16_t b) {  // bit order of parseXboxReport (Xbox BLE firmware 5.x)
-  static const char* const kNames[15] = {"A",    "B",    "bit2", "X",    "Y",  "bit5", "LB", "RB",
-                                         "bit8", "bit9", "View", "Menu", "Xbox", "LS", "RS"};
+  static const char* const kNames[16] = {"A",    "B",    "bit2", "X",    "Y",  "bit5", "LB", "RB",
+                                         "bit8", "bit9", "View", "Menu", "Xbox", "LS", "RS", "Share"};
   String s;
-  for (int i = 0; i < 15; i++) {
+  for (int i = 0; i < 16; i++) {
     if (!(b & (1u << i))) continue;
     if (s.length()) s += ' ';
     s += kNames[i];

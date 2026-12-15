@@ -157,9 +157,11 @@ inline DriveMix mixDrive(int stickX, int stickY, bool frontBlocked) {
   return m;
 }
 
-// ---------------------------------------------------------------- Xbox 1708 (BLE firmware 5.x)
-// HID input report 1, 16 bytes without the report id: LX LY RX RY (16-bit, centre 32768),
-// LT RT (10-bit in 16), hat (1..8, 0 = centre), 15 buttons, 1 extra byte.
+// ---------------------------------------------------------------- Xbox 1708 / Series X|S (BLE firmware 5.x)
+// HID input report 1, 16 bytes or more without the report id: LX LY RX RY (16-bit, centre 32768),
+// LT RT (10-bit in 16), hat (1..8, 0 = centre), 15 buttons, then byte 15 (bit 0 = Share on
+// Series X|S). Some controllers send more bytes after those 16: they are accepted and ignored
+// (V19.2 accepted exactly 16 bytes, so such a controller connected but every report was dropped).
 struct PadReport {
   int x, y, rx, ry;
   uint8_t hat;
@@ -167,14 +169,14 @@ struct PadReport {
 };
 
 inline bool parseXboxReport(const uint8_t* p, size_t n, PadReport& out) {
-  if (!p || n != 16 || (p[12] & 15) > 8) return false;
+  if (!p || n < 16 || n > 64 || (p[12] & 15) > 8) return false;
   auto u16 = [&](int i) { return (int)(p[i] | (p[i + 1] << 8)); };
   out.x = u16(0) - 32768;
   out.y = u16(2) - 32768;
   out.rx = u16(4) - 32768;
   out.ry = u16(6) - 32768;
   out.hat = p[12] & 15;
-  out.buttons = (uint16_t)(u16(13) & 0x7fff);
+  out.buttons = (uint16_t)((u16(13) & 0x7fff) | ((p[15] & 1) ? 0x8000 : 0));  // bit 15 = Share
   return true;
 }
 
