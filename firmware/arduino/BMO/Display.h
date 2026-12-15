@@ -27,6 +27,10 @@ class Panel_ILI9488_Timed : public lgfx::Panel_ILI9488 {
     writeData(getColMod(_write_bits), 1);
     write_command(CMD_MADCTL);
     writeData(getMadCtl(_internal_rotation) | (_cfg.rgb_order ? MAD_RGB : MAD_BGR), 1);
+    _bus->wait();  // a second pulse: a bit slipped in those 4 bytes cannot run on into the window
+    cs_control(true);
+    delayMicroseconds(1);
+    cs_control(false);
     _xsxe = ~0u;
     _ysye = ~0u;
     lgfx::Panel_ILI9488::setWindow(xs, ys, xe, ye);
@@ -152,12 +156,21 @@ struct TextSlot {
   }
 };
 
+// Fills the whole screen one row per drawing window, instead of one 460 KB block. A byte
+// garbled on the wires then spoils at most one row; the next window starts clean.
+static void fillRows(uint16_t color) {
+  tft.startWrite();
+  for (int y = 0; y < 320; y++) tft.fillRect(0, y, 480, 1, color);
+  tft.endWrite();
+}
+
 // Re-sends LovyanGFX 1.3.1's whole ILI9488 start-up list (plus Sleep Out and the colour mode)
 // in case the screen lost its settings: a power dip or a corrupted byte can reset it or put it
 // to sleep, which shows as a WHITE screen. If it was awake, nothing visible changes (~40 bytes
 // and a 5 ms wait). Sent every 0.5 s (REASSERT_MS), so a white screen lasts at most ~0.5 s.
 // The picture itself is then restored by the band repair (whole screen within 24 s).
 #define REASSERT_MS 500
+static uint32_t reassertMs = REASSERT_MS;  // KEEP <ms> changes it for a test (0 = off, not saved)
 static void reassertPanel() {
   if (!screenReady) return;
   tft.startWrite();

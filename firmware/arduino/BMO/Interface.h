@@ -133,7 +133,7 @@ static void paintPage() {  // the screen shows only mint
       faceShown = FaceLook{};
       faceSet(FaceLook{desiredFace(), false});
       if (page == PAGE_FACES) msgShow("D-pad: change face    B: back");
-      else msgShow(muted ? "Mic off: press Mute to turn it on" : "Press Talk and ask me something!");
+      else msgShow(muted ? "Mic off: hold Talk 1 s to turn it on" : "Press Talk and ask me something!");
       break;
     case PAGE_HOME: {
       addSlot(16, 14, 3, "BMO  HOME");
@@ -195,7 +195,7 @@ static void erasePage() {
 static void showPage() {
   if (!screenReady || game >= 0 || audioActive || micActive) return;
   if (screenDark || photoOnScreen || shownPage == -1) {
-    tft.fillScreen(MINT);
+    fillRows(MINT);
     screenDark = photoOnScreen = false;
     forgetWidgets();
   } else if (shownPage == page) {
@@ -250,7 +250,7 @@ static void updatePage() {
   if (wifiUp != shownWifi && BMO_WIFI_SSID[0]) {
     shownWifi = wifiUp;
     if (!BMO_DEVICE_TOKEN[0]) uiMessage("Wi-Fi OK, but no device token in LocalConfig.h");
-    else uiMessage(wifiUp ? (muted ? "Wi-Fi OK. Press Mute, then Talk" : "Wi-Fi OK. Press Talk") : "Wi-Fi lost");
+    else uiMessage(wifiUp ? (muted ? "Wi-Fi OK. Hold Talk 1 s, then press Talk" : "Wi-Fi OK. Press Talk") : "Wi-Fi lost");
   }
   if (driveNotice.length()) {
     uiMessage(driveNotice);
@@ -272,11 +272,13 @@ static void updatePage() {
 
 // Keeps the screen correct over long runs: settings re-sent every 0.5 s, and the mint pages
 // repainted in 20-row bands (one every 1.5 s, the whole screen in 24 s). The page is drawn
-// off-screen first and only the finished band is sent, so nothing flickers.
+// off-screen first and only the finished band is sent, so nothing flickers. The band is sent
+// one row per drawing window: in V19 it went as one 28 KB block, and one garbled byte on the
+// wires turned the whole band blue or yellow, or put it upside down at the other edge.
 static void screenMaintenance() {
   if (!screenReady || audioActive || micActive || motorRequest.load()) return;
   uint32_t now = millis();
-  if (now - lastReassert >= REASSERT_MS) {
+  if (reassertMs && now - lastReassert >= reassertMs) {
     lastReassert = now;
     reassertPanel();
   }
@@ -289,11 +291,15 @@ static void screenMaintenance() {
     G = &canvas;
     redrawAll();
     G = &tft;
-    tft.setClipRect(0, y0, 480, 20);
-    canvas.pushSprite(&tft, 0, 0);
+    tft.startWrite();
+    for (int y = y0; y < y0 + 20; y++) {  // one row per window
+      tft.setClipRect(0, y, 480, 1);
+      canvas.pushSprite(&tft, 0, 0);
+    }
+    tft.endWrite();
   } else {
     tft.setClipRect(0, y0, 480, 20);
-    tft.fillRect(0, y0, 480, 20, MINT);
+    for (int y = y0; y < y0 + 20; y++) tft.fillRect(0, y, 480, 1, MINT);
     redrawAll();
   }
   tft.clearClipRect();
@@ -362,7 +368,7 @@ static void onTalk() {
     return;
   }
   if (muted) {
-    uiMessage("Microphone is off: press Mute first");
+    uiMessage("Microphone is off: hold Talk 1 s to turn it on");
     return;
   }
   if (netBusy) {
@@ -696,7 +702,7 @@ static void handleButtons() {
     } else if (b == BTN_MUTE) {
       muted = !muted;
       if (muted) stopAll();
-      uiMessage(muted ? "Microphone off" : "Microphone on: press Talk");
+      uiMessage(muted ? "Microphone off (hold Talk 1 s = on)" : "Microphone on: press Talk");
     } else if (b == BTN_TALK) {
       if (photoOnScreen) showPage();
       onTalk();
@@ -740,7 +746,8 @@ static void printHelp() {
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS PADTEST\n"
-      "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN HEAL ON|OFF");
+      "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN HEAL ON|OFF KEEP <ms>\n"
+      "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
 }
 
 static void command(String cmd) {
@@ -873,6 +880,10 @@ static void command(String cmd) {
     if (game >= 0) gameFull = gameDirty = true;
     else showPage();
     Serial.printf("SCREEN RESTART %s\n", ok ? "ok" : "FAILED");
+  } else if (up.startsWith("KEEP ")) {  // screen test: how often all settings are re-sent
+    reassertMs = (uint32_t)constrain(arg(5).toInt(), 0, 60000);
+    if (reassertMs) Serial.printf("SCREEN SETTINGS RE-SENT EVERY %lu ms (test only, not saved)\n", (unsigned long)reassertMs);
+    else Serial.println("SCREEN SETTINGS NOT RE-SENT (test only; a restart goes back to every 500 ms)");
   } else if (up == "HEAL ON" || up == "HEAL OFF") {
     cfg.heal = up == "HEAL ON";
     saveSettings();

@@ -108,6 +108,7 @@ static void palette() {
   SOFT = tft.color565(54, 80, 96); YELLOW = tft.color565(255, 205, 81); RED = tft.color565(239, 94, 107);
   BLUE = tft.color565(105, 170, 246); GAMEMINT = tft.color565(105, 225, 177);
 }
+static void fillRows(uint16_t c) { tft.fillScreen(c); }  // the robot fills row by row; same picture
 static void label(int x, int y, const String& text, int size = 2, uint16_t color = 0) {
   G->setTextSize(size); G->setTextColor(color ? color : WHITE); G->setCursor(x, y); G->print(text);
 }

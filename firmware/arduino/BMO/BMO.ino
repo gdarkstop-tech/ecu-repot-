@@ -12,7 +12,7 @@
 // 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
 // answers are printed in the Serial Monitor only.
 #define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.1"
+#define BMO_VERSION "19.2"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -263,7 +263,7 @@ void setup() {
   randomSeed(esp_random());
   nextBlinkAt = millis() + 3000;
   wifiStart();
-  Serial.printf("BMO %s ready, microphone OFF (press Mute to turn it on)\n", BMO_VERSION);
+  Serial.printf("BMO %s ready, microphone OFF (hold Talk 1 s, or press Mute, to turn it on)\n", BMO_VERSION);
   Serial.printf("screen=%d buttons=%d mic=%d speaker=%d range=%d pwm=%d motorSafety=%d bluetooth=%d\n", screenReady,
                 buttonsOk, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, bleOk);
   if (!BMO_WIFI_SSID[0] || !BMO_DEVICE_TOKEN[0])
