@@ -1,121 +1,159 @@
-# Wiring — ESP32-S3-DevKitC-1 N16R8
+# Wiring: BMO robot (ESP32-S3 N16R8, firmware V19)
 
-Source of truth for pins: [`firmware/include/board_pins.h`](../firmware/include/board_pins.h).
-**Only the OLED and the mute button are needed for phase 1.** Everything else is optional until
-its phase.
+The pins below are exactly the ones in `firmware/arduino/BMO` (V19; unchanged from V18).
+The pictures are in `docs/images/wiring/`.
 
-> Power off (unplug USB) before changing wiring. All signal lines are **3.3 V**. Never connect a
-> 5 V signal to a GPIO.
+> Unplug USB and the battery output before changing any wire. All signals are **3.3 V**:
+> never connect a 5 V wire to a GPIO.
 
-## Phase 1 — OLED (required)
+![Overview](images/wiring/bmo-overview.png)
 
-| SH1106 1.3" OLED pin | ESP32-S3 pin | Notes |
+## Power
+
+![Power](images/wiring/bmo-power.png)
+
+- **Power bank** → ESP32-S3 by USB-C, and → ESP32-CAM (on its MB board) by Micro-USB.
+- **2S Li-ion 7.4 V + BMS** → **LM2596** (output set to **5.1 V**) → breadboard **+ rail**.
+- The + rail feeds: screen **VCC**, amplifier **VIN**, motor driver **VM**.
+- **1000 µF 16 V** capacitor across the + and − rails (its + leg on the + rail).
+- **One ground**: LM2596 OUT− → − rail → a wire to an ESP32-S3 **GND** pin. All module GNDs on
+  the same ground.
+- The ESP32-S3 **3V3** pin feeds: screen **LED**, microphone **VDD**, distance laser **VIN**.
+- **Never** connect the LM2596 + output to the ESP32-S3 **5V** pin while it is on USB.
+
+## Module by module
+
+![Modules](images/wiring/bmo-modules.png)
+
+### 3.5" ILI9488 SPI screen
+
+| Screen pin | Goes to | Notes |
 |---|---|---|
-| VCC | **3V3** | Not 5 V |
-| GND | GND | |
-| SDA | **GPIO8** | I2C data |
-| SCL | **GPIO9** | I2C clock |
+| VCC | LM2596 + rail (5.1 V) | does **not** start on 3.3 V (tested 2026-12-13) |
+| GND | GND | short, direct wire |
+| CS | **GPIO47** | |
+| RESET | **GPIO1** | |
+| DC / RS | **GPIO2** | |
+| SDI (MOSI) | **GPIO11** | |
+| SCK | **GPIO12** | keep away from the other wires |
+| LED | 3V3 | backlight always on |
+| SDO (MISO) | not connected | write-only screen |
+| T_* (touch) | not connected | |
 
-The module's own pull-up resistors are used (most modules have 4.7–10 kΩ). Address is usually
-`0x3C` (sometimes `0x3D`, selected by a jumper/resistor on the back). The firmware tries both.
+The screen runs at 1 MHz because long wires corrupt it (docs/TFT_TEST.md). Keep its wires under
+~10 cm. `SPI 2`, `SPI 4`... in the Serial Monitor test faster speeds.
 
-## Mute button (PBS-33B)
+### INMP441 microphone (I2S)
 
-| Button pin | ESP32-S3 pin |
+| Mic pin | Goes to |
 |---|---|
-| one leg | **GPIO4** |
-| other leg | GND |
+| VDD | 3V3 |
+| GND | GND |
+| SCK | **GPIO5** |
+| WS | **GPIO6** |
+| SD | **GPIO7** |
+| L/R | GND (left channel) |
 
-Internal pull-up is enabled, so no resistor is needed. **Short press** = mute/unmute the
-microphone. **Long press (1.2 s)** = next activity in offline mode. If the button is not
-connected the pin reads "not pressed", which is safe.
+### MAX98357A amplifier (I2S) + 4 Ω speaker
 
-## Phase 2 — Microphone: INMP441 (I2S0, input)
-
-| INMP441 pin | ESP32-S3 pin | Notes |
+| Amp pin | Goes to | Notes |
 |---|---|---|
-| VDD | 3V3 | |
-| GND | GND | |
-| SCK | **GPIO5** | bit clock |
-| WS | **GPIO6** | word select |
-| SD | **GPIO7** | data from the mic |
-| L/R | **GND** | selects the LEFT channel |
-
-If `mic_test` reports `all_zero`, re-check the wiring; if the wiring is right, send
-`set mic_channel right` in the console and reboot (some modules/boards swap channels).
-
-## Phase 2 — Speaker: MAX98357A (I2S1, output) + 4 Ω 3 W speaker
-
-| MAX98357A pin | ESP32-S3 pin | Notes |
-|---|---|---|
-| VIN | **5V** (VBUS) | The amp needs 5 V for full volume; logic stays 3.3 V-compatible |
+| VIN | LM2596 + rail (5.1 V) | |
 | GND | GND | |
 | BCLK | **GPIO15** | |
 | LRC | **GPIO16** | |
 | DIN | **GPIO17** | |
-| SD | **GPIO18** | **Required** (without it the amp stays silent). Every firmware drives it LOW first thing at boot; the speaker driver sets it HIGH only after the I2S clock runs and silence is queued, and LOW again after a fade-out (no start-up buzz). Settle time: `set amp_settle <ms>` (default 40) |
-| GAIN | leave unconnected | 9 dB default; tie to GND for 12 dB if too quiet |
-| Speaker + / − | speaker terminals | 4 Ω, 3 W |
+| SD | **GPIO18** | required: the firmware turns the amplifier on only while BMO speaks |
+| GAIN | not connected | 9 dB |
+| SPK+ / SPK− | speaker only | never to GND or a rail |
 
-Keep the speaker facing away from the microphone and at least ~10 cm from it. This works
-together with the firmware's echo guard (the mic is switched off while the robot speaks).
+Keep the speaker facing away from the microphone.
 
-## Power (standalone operation)
+### VL53L0X distance laser (I2C)
 
-- Power the DevKitC from the JOYROOM JR-PBF12 power bank through the board's USB-C port.
-- A speaker at loud volume draws peaks around 0.6–0.8 A at 5 V; Wi-Fi adds ~0.3 A peaks. Use a
-  good USB-C cable. If the robot resets when it starts talking (brown-out), lower `volume` or
-  add a 470–1000 µF capacitor across the MAX98357A VIN/GND.
-- Some power banks switch off when the current draw is very low. If the robot powers down while
-  idle, check the power bank's "low-current mode" (often a double-press of its button).
-
-## VL53L0X distance sensor (used since firmware 0.7.0)
-
-| VL53L0X pin | ESP32-S3 pin | Notes |
+| Sensor pin | Goes to | Notes |
 |---|---|---|
-| VIN | 3V3 (or 5V if your breakout has a regulator and says so) | |
+| VIN | 3V3 | |
 | GND | GND | |
-| SDA | **GPIO8** | shared with the OLED |
-| SCL | **GPIO9** | shared with the OLED |
-| XSHUT | leave unconnected | the breakout's pull-up keeps the sensor on (GPIO14 is reserved, not driven) |
-| GPIO1 / INT | leave unconnected | the firmware polls the result register |
+| SDA | **GPIO8** | |
+| SCL | **GPIO9** | |
+| XSHUT | not connected | |
+| GPIO1 (INT) | not connected | |
 
-Checks: the diag firmware reports `"stage":"tof","vl53l0x":true` (model id 0xEE); the robot
-firmware's `distance` console command shows `clear` / `obstacle` (below 15 cm, clear again above 18 cm).
+Faces forward. Driving: nothing in range → keeps going; closer than 20 cm → forward stops at once
+(reverse still allowed); sensor not working → stop and disarm.
 
-## 3.5" ILI9488 TFT, 480 × 320 SPI (assigned 2026-12-01 — test it with `tft_diag`, docs/TFT_TEST.md)
+### Buttons (to GND, internal pull-ups)
 
-| TFT module pin | ESP32-S3 pin | Notes |
+| Button | One leg | Other leg |
 |---|---|---|
-| VCC | **LM2596 OUT+ (~4.7–5 V)** | Tested 2026-12-13: the screen does **not** start on the ESP32's 3V3. This module has its own 3.3 V regulator and needs ~5 V. Add 100–470 µF across VCC–GND at the screen against LM2596 noise |
-| GND | GND | Short, direct wire to an ESP32 GND pin; the LM2596 OUT− goes to the same GND |
-| CS | **GPIO47** | 3.3 V on the N16R8; on an "N16R8**V**" (1.8 V flash) module GPIO47 would be 1.8 V |
-| RESET | **GPIO1** | (was the planned camera UART; the camera will use Wi-Fi) |
-| DC / RS | **GPIO2** | |
-| SDI / MOSI | **GPIO11** | FSPI IO-MUX pin: fastest SPI path |
-| SCK | **GPIO12** | FSPI IO-MUX pin |
-| LED (backlight) | **3V3** | always on |
-| SDO / MISO | **not connected** | the display is write-only; GPIO13 stays for the MicroSD card |
-| T_* (touch) | not connected | no touch on this module |
+| Mute | **GPIO4** | GND |
+| Talk | **GPIO13** | GND |
+| Stop | **GPIO14** | GND |
 
-The OLED, microphone, amplifier, VL53L0X, button, motor and servo pins do not change.
+No resistors needed. The motor task reads Stop directly, so it stops the wheels even if the rest
+of the program is busy.
 
-## Planned (not used by the current firmware)
+### DRV8833 motor driver + two TT motors
 
-Nothing here is driven by the firmware: motor outputs are **simulated** until an external motor
-supply is fitted and checked. **Never power the TT motors or the servo from the ESP32 board while
-it runs from the laptop's USB.** Pin choice for motors/servo is still open — see
-[BMO_EXPANSION_PLAN.md §2](BMO_EXPANSION_PLAN.md#2-gpio-audit-nothing-was-silently-changed)
-(the proposed GPIO10-13 would collide with the SPI bus for the TFT/SD card).
-
-| Module | Pins | Notes |
+| Driver pin | Goes to | Notes |
 |---|---|---|
-| MicroSD (SPI) | CS 10, MOSI 11, SCK 12, MISO 13 | Shares MOSI/SCK with the TFT; own chip select |
-| MG90S servo | **GPIO21** (assigned) | Power from a separate 5 V supply, **not** the board; common GND; 10 kΩ pull-down recommended (GPIO21 floats at reset) |
-| DRV8833 motors | **IN1 39, IN2 40 (left), IN3 41, IN4 42 (right)** — assigned 2026-11-29 | **Required: 4.7 kΩ pull-down GPIO39→GND** (GPIO39 is the JTAG MTCK pin and has an internal pull-up from reset until the firmware runs — and while flashing — which would read HIGH on the DRV8833). 10 kΩ pull-downs on 40-42 recommended. Separate motor battery, common GND, ≥ 470 µF at VM, physical motor switch OFF while flashing |
-| AI-Thinker ESP32-CAM | Wi-Fi only (no wires to the S3) | It is a separate computer with its own firmware; GPIO1/2 now belong to the TFT |
+| VM (VCC) | LM2596 + rail (5.1 V) | |
+| GND | GND | |
+| IN1 | **GPIO39** | left wheel |
+| IN2 | **GPIO40** | left wheel |
+| IN3 | **GPIO41** | right wheel |
+| IN4 | **GPIO42** | right wheel |
+| OUT1 / OUT2 | left TT motor | |
+| OUT3 / OUT4 | right TT motor | if a wheel turns backwards: `FLIPA` / `FLIPB` |
 
-## Pins you must not use on an N16R8
+Recommended: a **4.7 kΩ resistor from GPIO39 to GND**. GPIO39 is pulled high inside the chip
+during reset and flashing, so without it the left wheel can twitch then. First drive tests with
+the wheels in the air.
 
-GPIO26–32 (flash), GPIO33–37 (octal PSRAM), GPIO19/20 (native USB), GPIO43/44 (UART0),
-GPIO0/3/45/46 (strapping), GPIO38/48 (on-board RGB LED).
+### ESP32-CAM (AI Thinker)
+
+Powered from the power bank's Micro-USB through its MB board. **No wires to the ESP32-S3**: it is a
+separate computer (sketch `firmware/arduino/BMO_Camera`) that talks to BMO over Wi-Fi.
+
+## Where the pins are on the board
+
+![Board pinout](images/wiring/bmo-board-pinout.png)
+
+Pin order of the Espressif ESP32-S3-DevKitC-1 (top view, USB ports at the bottom). Many N16R8
+boards copy it, but some do not: always go by the GPIO number printed next to the pin.
+
+## Every GPIO in use
+
+| GPIO | Module | Module pin |
+|---|---|---|
+| 1 | Screen | RESET |
+| 2 | Screen | DC / RS |
+| 4 | Mute button | |
+| 5 | Microphone | SCK |
+| 6 | Microphone | WS |
+| 7 | Microphone | SD |
+| 8 | Distance laser | SDA |
+| 9 | Distance laser | SCL |
+| 11 | Screen | SDI (MOSI) |
+| 12 | Screen | SCK |
+| 13 | Talk button | |
+| 14 | Stop button | |
+| 15 | Amplifier | BCLK |
+| 16 | Amplifier | LRC |
+| 17 | Amplifier | DIN |
+| 18 | Amplifier | SD |
+| 39 | Motor driver | IN1 (left) |
+| 40 | Motor driver | IN2 (left) |
+| 41 | Motor driver | IN3 (right) |
+| 42 | Motor driver | IN4 (right) |
+| 47 | Screen | CS |
+
+Free: GPIO21, 10, 38, 48. Never use: 19/20 (USB), 26–37 (flash and octal PSRAM), 0/3/45/46
+(start-up pins), 43/44 (USB-serial).
+
+## Removed from this build
+
+SH1106 OLED, both MG90S servos, the separate laser module, the second voltage converter, the main
+power switch, the external fuse, the D-pad buttons and the touchscreen. Do not add them back
+without changing the firmware.

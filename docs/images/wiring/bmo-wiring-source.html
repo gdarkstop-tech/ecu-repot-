@@ -1,0 +1,368 @@
+<title>BMO wiring guide</title>
+<meta name="claude:search" content="An illustrated wiring guide for the BMO robot built on an ESP32-S3 board. It shows every module, which ESP32-S3 pin each wire goes to, how power is distributed from the battery and power bank, and the board's header pinout with the used pins highlighted. Looks like a hardware assembly manual with coloured wire diagrams, pin tables and safety rules; also called a pinout, schematic overview or connection chart.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;700&family=Red+Hat+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f3faf6,#0b181b);--band:light-dark(#7fd4b2,#103a35);--panel:light-dark(#ffffff,#11252a);
+--ink:light-dark(#0f2a2e,#e4f3ee);--muted:light-dark(#4b676b,#9db8b4);--line:light-dark(#cfe2dc,#24444a);
+--pcb:light-dark(#1d4651,#1d4651);--pcbink:#e9f6f2;--chip:light-dark(#d5dee1,#c3cfd3);
+--v5:light-dark(#d32f2f,#ff6b6b);--v33:light-dark(#d97100,#ffa94d);--gnd:light-dark(#1b1b1b,#e4f3ee);
+--spi:light-dark(#1864ab,#74c0fc);--mic:light-dark(#5f3dc4,#b197fc);--amp:light-dark(#c2255c,#f783ac);
+--i2c:light-dark(#0b7285,#66d9e8);--btn:light-dark(#2b8a3e,#8ce99a);--mot:light-dark(#9c4a1a,#f0a874);
+--usb:light-dark(#5c6b70,#a9b8bc);--nc:light-dark(#9aabae,#5b7377);--warn:light-dark(#fff1f0,#3a1717)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--band);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 2.4rem)}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:800}
+h2{font-size:clamp(26px,3.2vw,36px);font-weight:800;margin-bottom:.5rem}
+h3{font-size:20px;font-weight:700}
+.lead{font-size:18px;max-width:62ch;margin:.6rem 0 1.4rem}
+p{max-width:70ch}
+figure{margin:0}
+.fig{background:var(--panel);border-radius:18px;padding:clamp(10px,2vw,22px);overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto;min-width:640px}
+figcaption{color:var(--muted);font-size:15px;margin-top:.7rem;max-width:80ch}
+.scroll{display:flex;gap:.6rem;flex-wrap:nowrap;overflow-x:auto;margin-top:1.1rem;padding-bottom:4px}
+.scroll a{flex:none;color:var(--ink);text-decoration:none;font-weight:700;font-size:15px;background:color-mix(in srgb,var(--panel) 70%,transparent);padding:.45rem .85rem;border-radius:999px}
+.scroll a:focus-visible,a:focus-visible{outline:3px solid var(--spi);outline-offset:2px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:18px;margin-top:1.2rem}
+.card{background:var(--panel);border-radius:18px;padding:18px 18px 14px}
+.card h3{display:flex;gap:.55rem;align-items:center}
+.card h3 i{width:14px;height:14px;border-radius:4px;flex:none}
+.card p{font-size:15px;color:var(--muted);margin:.35rem 0 .6rem}
+.card svg{display:block;width:100%;height:auto}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin-top:1rem;padding:0;list-style:none}
+.rules li{background:var(--panel);border-radius:14px;padding:14px 16px}
+.rules li b{display:block;font-family:"Red Hat Display",sans-serif;font-size:17px;margin-bottom:.2rem}
+.rules li.hot{background:var(--warn);outline:2px solid var(--v5)}
+.tbl{overflow-x:auto;background:var(--panel);border-radius:18px;margin-top:1rem}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:"Red Hat Display",sans-serif;font-size:14px;color:var(--muted)}
+td:first-child{font-family:"Red Hat Mono",monospace;font-weight:500;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.note{font-size:14px;color:var(--muted)}
+.removed{color:var(--muted)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0 3px 8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted);font-family:"Red Hat Text",sans-serif}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+
+<header class="band hero">
+ <div class="wrap">
+  <h1>BMO wiring guide</h1>
+  <p class="lead">Every wire in the robot and the ESP32-S3 pin it goes to, exactly as firmware V19 uses them. Pin numbers are the GPIO numbers printed on the board.</p>
+  <figure id="overview" class="fig">
+   <svg viewBox="0 0 1200 640" role="img" aria-label="Overview: the ESP32-S3 in the middle, the screen, microphone and amplifier on the left, the distance laser, buttons and motor driver on the right, and the two power sources below.">
+    <defs>
+     <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+    </defs>
+    <g font-family="Red Hat Text, sans-serif" fill="var(--ink)">
+     <!-- signal bundles -->
+     <g fill="none" stroke-width="5" stroke-linecap="round">
+      <path d="M352 95H400V185H448" stroke="var(--spi)"/>
+      <path d="M352 255H448" stroke="var(--mic)"/>
+      <path d="M352 415H400V330H448" stroke="var(--amp)"/>
+      <path d="M848 85H800V185H752" stroke="var(--i2c)"/>
+      <path d="M848 245H800V255H752" stroke="var(--btn)"/>
+      <path d="M848 415H800V330H752" stroke="var(--mot)"/>
+     </g>
+     <!-- ESP32-S3 board -->
+     <rect x="450" y="120" width="300" height="330" rx="16" fill="var(--pcb)"/>
+     <g fill="#f2d38a">
+      <circle cx="470" cy="145" r="3.5"/><circle cx="470" cy="170" r="3.5"/><circle cx="470" cy="195" r="3.5"/><circle cx="470" cy="220" r="3.5"/><circle cx="470" cy="245" r="3.5"/><circle cx="470" cy="270" r="3.5"/><circle cx="470" cy="295" r="3.5"/><circle cx="470" cy="320" r="3.5"/><circle cx="470" cy="345" r="3.5"/><circle cx="470" cy="370" r="3.5"/><circle cx="470" cy="395" r="3.5"/><circle cx="470" cy="420" r="3.5"/>
+      <circle cx="730" cy="145" r="3.5"/><circle cx="730" cy="170" r="3.5"/><circle cx="730" cy="195" r="3.5"/><circle cx="730" cy="220" r="3.5"/><circle cx="730" cy="245" r="3.5"/><circle cx="730" cy="270" r="3.5"/><circle cx="730" cy="295" r="3.5"/><circle cx="730" cy="320" r="3.5"/><circle cx="730" cy="345" r="3.5"/><circle cx="730" cy="370" r="3.5"/><circle cx="730" cy="395" r="3.5"/><circle cx="730" cy="420" r="3.5"/>
+     </g>
+     <rect x="520" y="140" width="160" height="110" rx="6" fill="var(--chip)"/>
+     <text x="600" y="190" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="800" font-size="20" fill="#1d3a42">ESP32-S3</text>
+     <text x="600" y="214" text-anchor="middle" font-size="14" fill="#1d3a42">N16R8</text>
+     <text x="600" y="300" text-anchor="middle" font-size="14" fill="var(--pcbink)">BMO V19 firmware</text>
+     <text x="600" y="322" text-anchor="middle" font-size="13" fill="var(--pcbink)" opacity=".8">all signals are 3.3 V</text>
+     <rect x="548" y="430" width="40" height="22" rx="7" fill="#b8c4c8"/><rect x="612" y="430" width="40" height="22" rx="7" fill="#b8c4c8"/>
+     <text x="600" y="420" text-anchor="middle" font-size="12" fill="var(--pcbink)">USB-C</text>
+     <!-- left modules -->
+     <g>
+      <rect x="30" y="30" width="322" height="130" rx="14" fill="var(--panel)" stroke="var(--spi)" stroke-width="3"/>
+      <text x="48" y="60" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">3.5" screen ILI9488 (SPI)</text>
+      <text x="48" y="88" font-size="15">CS 47 · RESET 1 · DC 2</text>
+      <text x="48" y="112" font-size="15">SDI (MOSI) 11 · SCK 12</text>
+      <text x="48" y="138" font-size="14" fill="var(--muted)">VCC <tspan fill="var(--v5)" font-weight="700">5.1 V</tspan> · LED <tspan fill="var(--v33)" font-weight="700">3V3</tspan> · SDO not used</text>
+     </g>
+     <g>
+      <rect x="30" y="200" width="322" height="110" rx="14" fill="var(--panel)" stroke="var(--mic)" stroke-width="3"/>
+      <text x="48" y="230" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Microphone INMP441 (I2S)</text>
+      <text x="48" y="258" font-size="15">SCK 5 · WS 6 · SD 7</text>
+      <text x="48" y="284" font-size="14" fill="var(--muted)">VDD <tspan fill="var(--v33)" font-weight="700">3V3</tspan> · L/R to GND</text>
+     </g>
+     <g>
+      <rect x="30" y="350" width="322" height="130" rx="14" fill="var(--panel)" stroke="var(--amp)" stroke-width="3"/>
+      <text x="48" y="380" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Amplifier MAX98357A (I2S)</text>
+      <text x="48" y="408" font-size="15">BCLK 15 · LRC 16 · DIN 17 · SD 18</text>
+      <text x="48" y="432" font-size="14" fill="var(--muted)">VIN <tspan fill="var(--v5)" font-weight="700">5.1 V</tspan> · GAIN not connected</text>
+      <text x="48" y="458" font-size="14" fill="var(--muted)">4 Ω speaker on SPK+ / SPK−</text>
+     </g>
+     <!-- right modules -->
+     <g>
+      <rect x="848" y="30" width="322" height="110" rx="14" fill="var(--panel)" stroke="var(--i2c)" stroke-width="3"/>
+      <text x="866" y="60" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Distance laser VL53L0X (I2C)</text>
+      <text x="866" y="88" font-size="15">SDA 8 · SCL 9</text>
+      <text x="866" y="114" font-size="14" fill="var(--muted)">VIN <tspan fill="var(--v33)" font-weight="700">3V3</tspan> · faces forward</text>
+     </g>
+     <g>
+      <rect x="848" y="180" width="322" height="130" rx="14" fill="var(--panel)" stroke="var(--btn)" stroke-width="3"/>
+      <text x="866" y="210" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Buttons (each to GND)</text>
+      <text x="866" y="238" font-size="15">Mute 4 · Talk 13 · Stop 14</text>
+      <text x="866" y="264" font-size="14" fill="var(--muted)">internal pull-ups: no resistors</text>
+      <text x="866" y="288" font-size="14" fill="var(--muted)">Stop also stops the wheels directly</text>
+     </g>
+     <g>
+      <rect x="848" y="350" width="322" height="130" rx="14" fill="var(--panel)" stroke="var(--mot)" stroke-width="3"/>
+      <text x="866" y="380" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Motor driver DRV8833</text>
+      <text x="866" y="408" font-size="15">IN1 39 · IN2 40 → left motor</text>
+      <text x="866" y="432" font-size="15">IN3 41 · IN4 42 → right motor</text>
+      <text x="866" y="458" font-size="14" fill="var(--muted)">VM <tspan fill="var(--v5)" font-weight="700">5.1 V</tspan> · two TT motors</text>
+     </g>
+     <!-- power row -->
+     <g>
+      <rect x="30" y="530" width="200" height="90" rx="14" fill="var(--panel)" stroke="var(--usb)" stroke-width="3"/>
+      <text x="48" y="560" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">ESP32-CAM</text>
+      <text x="48" y="584" font-size="14" fill="var(--muted)">own firmware, Wi-Fi only</text>
+      <text x="48" y="604" font-size="14" fill="var(--muted)">no wires to the S3</text>
+      <rect x="290" y="530" width="200" height="90" rx="14" fill="var(--panel)" stroke="var(--usb)" stroke-width="3"/>
+      <text x="308" y="560" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">Power bank</text>
+      <text x="308" y="584" font-size="14" fill="var(--muted)">USB-C → ESP32-S3</text>
+      <text x="308" y="604" font-size="14" fill="var(--muted)">Micro-USB → ESP32-CAM</text>
+      <path d="M490 575H600V458" fill="none" stroke="var(--usb)" stroke-width="5" color="var(--usb)" marker-end="url(#ah)"/>
+      <path d="M290 575H236" fill="none" stroke="var(--usb)" stroke-width="5" color="var(--usb)" marker-end="url(#ah)"/>
+      <rect x="700" y="530" width="200" height="90" rx="14" fill="var(--panel)" stroke="var(--v5)" stroke-width="3"/>
+      <text x="718" y="560" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">2S Li-ion + BMS</text>
+      <text x="718" y="584" font-size="14" fill="var(--muted)">7.4 V battery pack</text>
+      <rect x="950" y="510" width="220" height="110" rx="14" fill="var(--panel)" stroke="var(--v5)" stroke-width="3"/>
+      <text x="968" y="540" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">LM2596 → 5.1 V</text>
+      <text x="968" y="564" font-size="14" fill="var(--muted)">+ 1000 µF across OUT</text>
+      <text x="968" y="586" font-size="14" fill="var(--muted)">feeds screen, amplifier</text>
+      <text x="968" y="606" font-size="14" fill="var(--muted)">and motor driver</text>
+      <path d="M900 575H944" fill="none" stroke="var(--v5)" stroke-width="5" color="var(--v5)" marker-end="url(#ah)"/>
+      <path d="M1060 510V488" fill="none" stroke="var(--v5)" stroke-width="5" color="var(--v5)" marker-end="url(#ah)"/>
+     </g>
+    </g>
+   </svg>
+   <figcaption>Coloured lines are signal groups; the numbers in each box are ESP32-S3 GPIOs. All grounds are joined: LM2596 OUT− → breadboard − rail → an ESP32-S3 GND pin.</figcaption>
+  </figure>
+  <nav class="scroll" aria-label="Sections"><a href="#power">Power</a><a href="#modules">Module by module</a><a href="#pinout">Board pinout</a><a href="#rules">Rules</a><a href="#gpio">GPIO table</a></nav>
+ </div>
+</header>
+
+<section class="band" id="power">
+ <div class="wrap">
+  <h2>Power: two sources, one ground</h2>
+  <p>The power bank runs the two computers through their USB ports. The battery runs everything that needs real current (screen, speaker amplifier, motors) through the LM2596, which is set to 5.1 V. The two are joined only at ground.</p>
+  <figure class="fig">
+   <svg viewBox="0 0 1200 560" role="img" aria-label="Power: the power bank feeds the ESP32-S3 by USB-C and the ESP32-CAM by Micro-USB; the 2S battery feeds the LM2596, whose 5.1 V rail feeds the screen VCC, amplifier VIN and motor driver VM; the minus rail joins the ESP32-S3 GND; the LM2596 plus must never go to the ESP32 5V pin.">
+    <defs>
+     <marker id="ap" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+    </defs>
+    <g font-family="Red Hat Text, sans-serif" fill="var(--ink)">
+     <!-- power bank side -->
+     <rect x="30" y="30" width="210" height="80" rx="14" fill="var(--panel)" stroke="var(--usb)" stroke-width="3"/>
+     <text x="135" y="66" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">Power bank</text>
+     <text x="135" y="90" text-anchor="middle" font-size="14" fill="var(--muted)">5 V USB</text>
+     <rect x="290" y="30" width="190" height="80" rx="14" fill="var(--panel)" stroke="var(--usb)" stroke-width="3"/>
+     <text x="385" y="66" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="18">ESP32-CAM</text>
+     <text x="385" y="90" text-anchor="middle" font-size="14" fill="var(--muted)">on its MB board</text>
+     <path d="M240 70H284" stroke="var(--usb)" color="var(--usb)" stroke-width="5" marker-end="url(#ap)"/>
+     <text x="262" y="58" text-anchor="middle" font-size="12" fill="var(--muted)">Micro-USB</text>
+     <path d="M135 110V184" stroke="var(--usb)" color="var(--usb)" stroke-width="5" marker-end="url(#ap)"/>
+     <text x="145" y="152" font-size="12" fill="var(--muted)">USB-C</text>
+     <rect x="30" y="190" width="210" height="190" rx="14" fill="var(--pcb)"/>
+     <text x="135" y="226" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="800" font-size="18" fill="var(--pcbink)">ESP32-S3</text>
+     <g font-size="14" fill="var(--pcbink)" text-anchor="end">
+      <text x="226" y="262">5V pin</text><text x="226" y="312">GND pin</text><text x="226" y="362">3V3 pin</text>
+     </g>
+     <circle cx="240" cy="257" r="6" fill="var(--v5)"/><circle cx="240" cy="307" r="6" fill="var(--gnd)"/><circle cx="240" cy="357" r="6" fill="var(--v33)"/>
+     <!-- never -->
+     <path d="M560 200H420V257H248" fill="none" stroke="var(--v5)" stroke-width="4" stroke-dasharray="10 8"/>
+     <g stroke="var(--v5)" stroke-width="6" stroke-linecap="round"><path d="M318 241L346 273"/><path d="M346 241L318 273"/></g>
+     <text x="332" y="232" text-anchor="middle" font-size="14" font-weight="700" fill="var(--v5)">never</text>
+     <!-- common ground -->
+     <path d="M560 240H450V307H248" fill="none" stroke="var(--gnd)" stroke-width="5"/>
+     <text x="350" y="298" text-anchor="middle" font-size="14" font-weight="700">common GND</text>
+     <!-- 3V3 users -->
+     <path d="M248 357H300V440H330" fill="none" stroke="var(--v33)" stroke-width="5"/>
+     <rect x="330" y="400" width="250" height="120" rx="14" fill="var(--panel)" stroke="var(--v33)" stroke-width="3"/>
+     <text x="348" y="430" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">3.3 V from the S3</text>
+     <text x="348" y="456" font-size="14">screen LED (backlight)</text>
+     <text x="348" y="478" font-size="14">microphone VDD</text>
+     <text x="348" y="500" font-size="14">distance laser VIN</text>
+     <!-- battery chain -->
+     <rect x="600" y="30" width="170" height="80" rx="14" fill="var(--panel)" stroke="var(--v5)" stroke-width="3"/>
+     <text x="685" y="64" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">2S Li-ion</text>
+     <text x="685" y="88" text-anchor="middle" font-size="14" fill="var(--muted)">7.4 V + BMS</text>
+     <rect x="830" y="20" width="230" height="100" rx="14" fill="var(--panel)" stroke="var(--v5)" stroke-width="3"/>
+     <text x="945" y="56" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="17">LM2596 step-down</text>
+     <text x="945" y="80" text-anchor="middle" font-size="14" fill="var(--muted)">OUT set to 5.1 V</text>
+     <text x="945" y="102" text-anchor="middle" font-size="13" fill="var(--muted)">IN+ / IN− · OUT+ / OUT−</text>
+     <path d="M770 70H824" stroke="var(--v5)" color="var(--v5)" stroke-width="5" marker-end="url(#ap)"/>
+     <!-- rails -->
+     <path d="M915 120V200" stroke="var(--v5)" stroke-width="5"/>
+     <path d="M975 120V240" stroke="var(--gnd)" stroke-width="5"/>
+     <text x="905" y="160" text-anchor="end" font-size="13" fill="var(--v5)" font-weight="700">OUT+</text>
+     <text x="985" y="160" font-size="13" font-weight="700">OUT−</text>
+     <path d="M560 200H1170" stroke="var(--v5)" stroke-width="6"/>
+     <path d="M560 240H1170" stroke="var(--gnd)" stroke-width="6"/>
+     <text x="566" y="190" font-size="14" font-weight="700" fill="var(--v5)">+ rail 5.1 V</text>
+     <text x="566" y="262" font-size="14" font-weight="700">− rail (GND)</text>
+     <!-- capacitor -->
+     <g stroke="var(--ink)" stroke-width="3"><path d="M1100 200V212"/><path d="M1084 212H1116"/><path d="M1084 224H1116"/><path d="M1100 224V240"/></g>
+     <text x="1124" y="218" font-size="12" fill="var(--muted)" dx="0">1000 µF 16 V</text>
+     <text x="1124" y="232" font-size="12" fill="var(--muted)">(+ leg on + rail)</text>
+     <!-- loads -->
+     <g>
+      <path d="M650 200V340" stroke="var(--v5)" stroke-width="4"/><path d="M690 240V340" stroke="var(--gnd)" stroke-width="4"/>
+      <rect x="600" y="340" width="150" height="90" rx="14" fill="var(--panel)" stroke="var(--spi)" stroke-width="3"/>
+      <text x="675" y="376" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="16">Screen</text>
+      <text x="675" y="400" text-anchor="middle" font-size="13" fill="var(--muted)">VCC · GND</text>
+      <path d="M840 200V340" stroke="var(--v5)" stroke-width="4"/><path d="M880 240V340" stroke="var(--gnd)" stroke-width="4"/>
+      <rect x="790" y="340" width="150" height="90" rx="14" fill="var(--panel)" stroke="var(--amp)" stroke-width="3"/>
+      <text x="865" y="376" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="16">Amplifier</text>
+      <text x="865" y="400" text-anchor="middle" font-size="13" fill="var(--muted)">VIN · GND</text>
+      <path d="M1030 200V340" stroke="var(--v5)" stroke-width="4"/><path d="M1070 240V340" stroke="var(--gnd)" stroke-width="4"/>
+      <rect x="980" y="340" width="150" height="90" rx="14" fill="var(--panel)" stroke="var(--mot)" stroke-width="3"/>
+      <text x="1055" y="376" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="700" font-size="16">Motor driver</text>
+      <text x="1055" y="400" text-anchor="middle" font-size="13" fill="var(--muted)">VM · GND</text>
+     </g>
+     <text x="600" y="470" font-size="14" fill="var(--muted)">Keep the screen's GND wire short and direct, and the LM2596</text><text x="600" y="490" font-size="14" fill="var(--muted)">away from the screen's signal wires.</text>
+    </g>
+   </svg>
+   <figcaption>Red = 5.1 V from the LM2596, orange = 3.3 V from the ESP32-S3, black = ground. The dashed red line is the one connection you must never make: the LM2596's + output to the ESP32-S3's 5V pin while the board is on USB.</figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="band" id="modules" style="padding-top:0">
+ <div class="wrap">
+  <h2>Module by module</h2>
+  <p>Left: the pin printed on the module. Right: where the wire goes.</p>
+  <div class="cards" id="cards"></div>
+ </div>
+</section>
+
+<section class="band" id="pinout" style="padding-top:0">
+ <div class="wrap">
+  <h2>Where the pins are on the board</h2>
+  <figure class="fig">
+   <svg id="board" viewBox="0 0 980 780" role="img" aria-label="ESP32-S3 DevKitC-1 headers with the pins BMO uses highlighted in their wire colours."></svg>
+   <figcaption>Pin order of the Espressif ESP32-S3-DevKitC-1 (top view, USB ports at the bottom). Many N16R8 boards copy it, but some do not: always go by the GPIO number printed next to the pin. Grey pins are unused; never use 19/20 (USB), 26–37 (flash and PSRAM), 0/3/45/46 (start-up pins).</figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="band" id="rules" style="padding-top:0">
+ <div class="wrap">
+  <h2>Rules that keep BMO alive</h2>
+  <ul class="rules">
+   <li class="hot"><b>Never LM2596 + to the ESP32 5V pin</b>The board already gets 5 V from USB. Two supplies fighting can destroy the board, the power bank or the regulator.</li>
+   <li><b>One ground for everything</b>LM2596 OUT− goes to the breadboard − rail, and one wire goes from that rail to an ESP32-S3 GND pin. Without it, signals have no reference.</li>
+   <li><b>Signals are 3.3 V only</b>No 5 V wire ever goes to a GPIO. Modules on 5.1 V (screen, amplifier, driver) still talk at 3.3 V logic.</li>
+   <li><b>Unplug before you rewire</b>Disconnect USB and the battery output before moving any wire.</li>
+   <li><b>Wheels in the air first</b>First drive tests with the robot on a box. The motors only move after Drive → X (arm) → holding LB, and Stop always stops them.</li>
+   <li><b>GPIO39 pull-down (recommended)</b>GPIO39 is pulled high inside the chip during reset and flashing, so the left wheel can twitch then. A 4.7 kΩ resistor from GPIO39 to GND prevents it.</li>
+   <li><b>Short screen wires</b>The screen runs at 1 MHz because long wires corrupt it. Keep its wires under ~10 cm, SCK away from the others, and the 1000 µF capacitor on the rail.</li>
+   <li class="removed"><b>Not in this build</b>OLED, servos, separate laser module, second converter, main switch, external fuse, D-pad buttons, touchscreen: removed. Do not add them back without changing the firmware.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band" id="gpio" style="padding-top:0">
+ <div class="wrap">
+  <h2>Every GPIO in use</h2>
+  <div class="tbl">
+   <table class="stack">
+    <thead><tr><th>GPIO</th><th>Goes to</th><th>Module pin</th><th>What it does</th></tr></thead>
+    <tbody id="gpioRows"></tbody>
+   </table>
+  </div>
+  <p class="note">Source: firmware/arduino/BMO (V19). Same pins as V18; no pin was changed.</p>
+ </div>
+</section>
+
+<script>
+{
+const mods=[
+ {name:'3.5" screen ILI9488 (SPI)',c:'spi',note:'Write-only screen at 1 MHz. Its own 3.3 V regulator needs ~5 V on VCC.',pins:[
+  ['VCC','LM2596 + (5.1 V)','v5'],['GND','GND','gnd'],['CS','GPIO 47','spi'],['RESET','GPIO 1','spi'],['DC / RS','GPIO 2','spi'],
+  ['SDI (MOSI)','GPIO 11','spi'],['SCK','GPIO 12','spi'],['LED','3V3','v33'],['SDO (MISO)','not connected','nc'],['T_ touch pins','not connected','nc']]},
+ {name:'Microphone INMP441 (I2S)',c:'mic',note:'L/R to GND makes it the left channel, which the firmware reads.',pins:[
+  ['VDD','3V3','v33'],['GND','GND','gnd'],['SCK','GPIO 5','mic'],['WS','GPIO 6','mic'],['SD','GPIO 7','mic'],['L/R','GND','gnd']]},
+ {name:'Amplifier MAX98357A (I2S)',c:'amp',note:'SD must be connected: the firmware switches the amplifier on only while BMO speaks.',pins:[
+  ['VIN','LM2596 + (5.1 V)','v5'],['GND','GND','gnd'],['BCLK','GPIO 15','amp'],['LRC','GPIO 16','amp'],['DIN','GPIO 17','amp'],['SD','GPIO 18','amp'],
+  ['GAIN','not connected','nc'],['SPK+ / SPK−','4 Ω speaker only','amp2']]},
+ {name:'Distance laser VL53L0X (I2C)',c:'i2c',note:'Faces forward. Nothing in range = keep driving; closer than 20 cm = stop.',pins:[
+  ['VIN','3V3','v33'],['GND','GND','gnd'],['SDA','GPIO 8','i2c'],['SCL','GPIO 9','i2c'],['XSHUT','not connected','nc'],['GPIO1 (INT)','not connected','nc']]},
+ {name:'Buttons',c:'btn',note:'Each button: one leg to the GPIO, the other leg to GND. No resistors.',pins:[
+  ['Mute','GPIO 4','btn'],['Talk','GPIO 13','btn'],['Stop','GPIO 14','btn'],['other legs','GND','gnd']]},
+ {name:'Motor driver DRV8833',c:'mot',note:'IN1/IN2 drive the left wheel, IN3/IN4 the right wheel. Limited to ~49 % power.',pins:[
+  ['VM (VCC)','LM2596 + (5.1 V)','v5'],['GND','GND','gnd'],['IN1','GPIO 39','mot'],['IN2','GPIO 40','mot'],['IN3','GPIO 41','mot'],['IN4','GPIO 42','mot'],
+  ['OUT1 / OUT2','left TT motor','mot2'],['OUT3 / OUT4','right TT motor','mot2']]},
+ {name:'ESP32-CAM (AI Thinker)',c:'usb',note:'A separate computer with its own sketch (BMO_Camera). It talks to BMO over Wi-Fi.',pins:[
+  ['5V (MB board)','power bank Micro-USB','usb'],['any pin','no wire to the S3','nc']]}
+];
+const col=k=>({v5:'var(--v5)',v33:'var(--v33)',gnd:'var(--gnd)',nc:'var(--nc)',amp2:'var(--amp)',mot2:'var(--mot)'}[k]||'var(--'+k+')');
+const card=m=>{
+ const n=m.pins.length,h=n*36+20;
+ const rows=m.pins.map((p,i)=>{
+  const y=26+i*36,c=col(p[2]),nc=p[2]==='nc';
+  return `<text x="196" y="${y+5}" text-anchor="end" font-size="15" font-weight="700" fill="var(--ink)">${p[0]}</text>
+   <circle cx="212" cy="${y}" r="5" fill="${c}"/>
+   <path d="M212 ${y}H${nc?262:338}" stroke="${c}" stroke-width="4" stroke-linecap="round" ${nc?'stroke-dasharray="4 6"':''}/>
+   ${nc?`<text x="272" y="${y+5}" font-size="14" fill="var(--muted)">${p[1]}</text>`:
+   `<rect x="338" y="${y-14}" width="214" height="28" rx="8" fill="${c}" opacity=".14"/><rect x="338" y="${y-14}" width="214" height="28" rx="8" fill="none" stroke="${c}" stroke-width="2"/>
+   <text x="350" y="${y+5}" font-size="15" font-weight="700" fill="var(--ink)">${p[1]}</text>`}`}).join('');
+ return `<article class="card"><h3><i style="background:${col(m.c)}"></i>${m.name}</h3><p>${m.note}</p>
+  <svg viewBox="0 0 560 ${h}" role="img" aria-label="${m.name}: ${m.pins.map(p=>p[0]+' to '+p[1]).join(', ')}">
+  <rect x="8" y="4" width="212" height="${h-8}" rx="12" fill="none" stroke="${col(m.c)}" stroke-width="2.5"/>
+  <g font-family="Red Hat Text, sans-serif">${rows}</g></svg></article>`};
+document.getElementById('cards').innerHTML=mods.map(card).join('');
+
+const left=[['3V3','3V3: screen LED, mic, laser','v33'],['3V3','',''],['RST','',''],['4','Mute button','btn'],['5','Mic SCK','mic'],['6','Mic WS','mic'],['7','Mic SD','mic'],
+ ['15','Amp BCLK','amp'],['16','Amp LRC','amp'],['17','Amp DIN','amp'],['18','Amp SD','amp'],['8','Laser SDA','i2c'],['3','',''],['46','',''],['9','Laser SCL','i2c'],['10','',''],
+ ['11','Screen SDI (MOSI)','spi'],['12','Screen SCK','spi'],['13','Talk button','btn'],['14','Stop button','btn'],['5V','not used','x'],['GND','GND','gnd']];
+const right=[['GND','GND (common ground)','gnd'],['TX','',''],['RX','',''],['1','Screen RESET','spi'],['2','Screen DC','spi'],['42','Motor IN4','mot'],['41','Motor IN3','mot'],['40','Motor IN2','mot'],
+ ['39','Motor IN1','mot'],['38','',''],['37','',''],['36','',''],['35','',''],['0','',''],['45','',''],['48','',''],['47','Screen CS','spi'],['21','',''],['20','',''],['19','',''],['GND','',''],['GND','','']];
+const pin=(p,i,side)=>{
+ const y=92+i*30,x=side?648:332,used=p[2]&&p[2]!=='x',c=used?col(p[2]):'var(--nc)';
+ const nm=/^[0-9]+$/.test(p[0])?'GPIO'+p[0]:p[0];
+ const tx=side?x-16:x+16,anchor=side?'end':'start';
+ const out=used?`<path d="M${x} ${y}H${side?x+56:x-56}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>
+   <text x="${side?x+64:x-64}" y="${y+5}" text-anchor="${side?'start':'end'}" font-size="15" font-weight="700" fill="var(--ink)">${p[1]}</text>`:
+   (p[1]?`<text x="${side?x+20:x-20}" y="${y+5}" text-anchor="${side?'start':'end'}" font-size="14" fill="var(--muted)">${p[1]}</text>`:'');
+ return `<circle cx="${x}" cy="${y}" r="${used?7:5}" fill="${used?c:'#f2d38a'}" ${used?'stroke="#fff" stroke-width="2"':''}/>
+  <text x="${tx}" y="${y+5}" text-anchor="${anchor}" font-size="13" fill="var(--pcbink)" ${used?'font-weight="700"':'opacity=".6"'}>${nm}</text>${out}`};
+document.getElementById('board').innerHTML=`<g font-family="Red Hat Text, sans-serif">
+ <rect x="312" y="40" width="356" height="720" rx="18" fill="var(--pcb)"/>
+ <rect x="400" y="56" width="180" height="2" fill="var(--pcbink)" opacity=".3"/>
+ <text x="490" y="40" dy="-10" text-anchor="middle" font-size="14" fill="var(--muted)">antenna end</text>
+ <rect x="415" y="250" width="150" height="150" rx="8" fill="var(--chip)"/>
+ <text x="490" y="320" text-anchor="middle" font-family="Red Hat Display, sans-serif" font-weight="800" font-size="18" fill="#1d3a42">ESP32-S3</text>
+ <text x="490" y="342" text-anchor="middle" font-size="13" fill="#1d3a42">WROOM-1 N16R8</text>
+ <text x="490" y="470" text-anchor="middle" font-size="14" fill="var(--pcbink)" opacity=".8">J1 (left)   ·   J3 (right)</text>
+ <rect x="410" y="740" width="54" height="30" rx="9" fill="#b8c4c8"/><rect x="516" y="740" width="54" height="30" rx="9" fill="#b8c4c8"/>
+ <text x="437" y="730" text-anchor="middle" font-size="12" fill="var(--pcbink)">USB</text><text x="543" y="730" text-anchor="middle" font-size="12" fill="var(--pcbink)">UART</text>
+ ${left.map((p,i)=>pin(p,i,0)).join('')}${right.map((p,i)=>pin(p,i,1)).join('')}</g>`;
+
+const g=[['1','Screen','RESET','restarts the screen at power-on','spi'],['2','Screen','DC / RS','command or picture data','spi'],['4','Mute button','one leg','microphone on/off','btn'],
+ ['5','Microphone','SCK','I2S bit clock','mic'],['6','Microphone','WS','I2S word select','mic'],['7','Microphone','SD','sound from the mic','mic'],
+ ['8','Distance laser','SDA','I2C data','i2c'],['9','Distance laser','SCL','I2C clock','i2c'],['11','Screen','SDI (MOSI)','picture data','spi'],['12','Screen','SCK','SPI clock','spi'],
+ ['13','Talk button','one leg','start / send a question','btn'],['14','Stop button','one leg','stops everything, including the wheels','btn'],
+ ['15','Amplifier','BCLK','I2S bit clock','amp'],['16','Amplifier','LRC','I2S word select','amp'],['17','Amplifier','DIN','sound to the speaker','amp'],['18','Amplifier','SD','amplifier on only while speaking','amp'],
+ ['39','Motor driver','IN1','left wheel (PWM 20 kHz)','mot'],['40','Motor driver','IN2','left wheel (PWM 20 kHz)','mot'],['41','Motor driver','IN3','right wheel (PWM 20 kHz)','mot'],['42','Motor driver','IN4','right wheel (PWM 20 kHz)','mot'],
+ ['47','Screen','CS','selects the screen','spi'],['3V3','Screen, mic, laser','LED, VDD, VIN','3.3 V supply','v33'],['GND','Everything','GND','common ground with the LM2596 − rail','gnd']];
+document.getElementById('gpioRows').innerHTML=g.map(r=>`<tr><td><span class="dot" style="background:${col(r[4])}"></span>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+}
+</script>
