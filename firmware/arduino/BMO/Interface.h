@@ -155,8 +155,8 @@ static void paintPage() {  // the screen shows only mint
       addSlot(18, 104, 2, "X: arm      B / Stop: disarm");
       addSlot(18, 130, 2, "Hold LB + left stick to drive");
       addSlot(18, 156, 2, "Release LB = stop at once");
-      addSlot(18, 190, 2, "Needs: controller 1 and a valid");
-      addSlot(18, 212, 2, "distance reading (front only)");
+      addSlot(18, 190, 2, "Stops by itself 20 cm before");
+      addSlot(18, 212, 2, "something in front (front only)");
       addSlot(18, 240, 2, "First test: wheels lifted!", RED);
       noticeSlot = &addSlot(18, 280, 2, "");
       break;

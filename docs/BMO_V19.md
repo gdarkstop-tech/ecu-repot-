@@ -10,7 +10,7 @@ baseline, so `git diff` shows every change).
 |---|---|
 | Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ 1,539,759 B flash (48 %), 68,944 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
-| Host unit tests: `tests/logic_test.cpp` (51 checks: ctx rules, audio format, audio path, photo phrases, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
+| Host unit tests: `tests/logic_test.cpp` (67 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
@@ -45,8 +45,10 @@ Severity: 🔴 breaks a main feature, 🟠 serious, 🟡 minor.
   (sent as `X-Robot-Voice`; English answers keep the gateway's English voice, Troy).
 - **Photos on BMO's screen**: after `PHOTO` (or saying "take a picture" / "صورني") the photo
   is shown for 10 s (needs the V19 camera sketch: new `GET /photo` with the camera key).
-- **Driving with an obstacle in front**: forward is refused, **pure reverse is allowed** (the
-  sensor sees only the front). An invalid or stale reading still disarms. See the decision below.
+- **Driving and the distance sensor** (your decision, 2026-12-15): nothing in front within the
+  sensor's range → BMO keeps driving normally; something closer than **20 cm** → the wheels stop
+  at once (forward is refused; pulling the stick back still reverses, since the sensor sees only
+  the front); a broken or silent sensor → stop and disarm. Unit-tested (`classifyRange`).
 - **Talk again = send now**; Talk while BMO speaks = interrupt it and listen.
 - **Screen speed test**: `SPI 2`, `SPI 4`... (saved). If the picture breaks: `SPI 1`, or hold
   **Stop** while powering on (resets to 1 MHz).
@@ -61,10 +63,9 @@ Pins and wiring (no GPIO changes), NVS (only BMO's own namespaces `bmo18settings
 
 ## Decisions for you
 
-1. **Distance sensor in open space.** The VL53L0X reports "out of range" (status 4) when nothing
-   is within ~1.2 m. V18 and V19 treat that as **invalid**, so driving is locked in open space.
-   This is the safe choice. If you want "nothing in range" to count as clear (with signal errors
-   still locked), tell me and I will change it with a test.
+1. ~~Distance sensor in open space~~: decided. "Nothing in range" (status 4) now counts as
+   clear; "too close" (status 3) and near weak readings count as blocked; I2C/hardware errors
+   still disarm.
 2. **Screen speed.** Everything is 1 MHz until you test faster speeds with the capacitor
    installed (step 10). Even 4 MHz would make every screen change 4× faster.
 3. **Gateway Arabic maths (not firmware).** "ما حاصل جمع سبعة وخمسة؟" gets a maths *drill*
@@ -121,8 +122,9 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
 11. **Driving (wheels lifted!)**: reconnect the motor wires. `DIST` → a valid distance. `DRIVE`,
     then X on the controller (or `ARM`). Release LB, centre the stick, hold LB, push slowly:
     both wheels forward? If one turns backwards: `FLIPA` or `FLIPB` (tell me which). Release LB
-    → stops at once. Hand 15 cm in front of the sensor → forward refused, pulling back still
-    works. Stop button → disarmed. Turning the controller off → disarmed.
+    → stops at once. In open space it keeps driving (`DIST` says "nothing in front"). Drive
+    slowly towards a wall or hold a hand 15 cm in front → the wheels stop at once by themselves;
+    pulling the stick back still reverses. Stop button → disarmed. Controller off → disarmed.
 12. **Screen speed (optional)**: `SPI 2`, wait 5 minutes; `SPI 4`, wait 5 minutes. Note the
     highest speed with no wrong pixels. If it breaks: `SPI 1` or hold Stop at power-on.
 13. **Long run**: leave it on the face page 30 minutes. Note any stray lines or wrong colours

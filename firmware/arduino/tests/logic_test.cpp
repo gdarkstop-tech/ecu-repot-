@@ -59,6 +59,24 @@ int main() {
   m = mixDrive(32767, 0, false);
   CHECK(m.left == 124 && m.right == -124);
 
+  // front distance: nothing in range keeps driving, close stops, broken sensor is invalid
+  CHECK(classifyRange(4, 0xFFFF, false) == RangeVerdict::Clear);   // nothing in front
+  CHECK(classifyRange(4, 0xFFFF, true) == RangeVerdict::Clear);
+  CHECK(classifyRange(0, 1500, true) == RangeVerdict::Clear);
+  CHECK(classifyRange(0, 8190, false) == RangeVerdict::Clear);
+  CHECK(classifyRange(0, 200, false) == RangeVerdict::Blocked);
+  CHECK(classifyRange(0, 150, false) == RangeVerdict::Blocked);
+  CHECK(classifyRange(0, 0, false) == RangeVerdict::Blocked);
+  CHECK(classifyRange(0, 210, true) == RangeVerdict::Blocked);     // hysteresis
+  CHECK(classifyRange(0, 210, false) == RangeVerdict::Clear);
+  CHECK(classifyRange(0, 220, true) == RangeVerdict::Clear);
+  CHECK(classifyRange(3, 0, false) == RangeVerdict::Blocked);      // too close to measure
+  CHECK(classifyRange(2, 900, false) == RangeVerdict::Clear);      // weak but far
+  CHECK(classifyRange(2, 120, false) == RangeVerdict::Blocked);    // weak and near
+  CHECK(classifyRange(1, 0xFFFF, false) == RangeVerdict::Blocked);
+  CHECK(classifyRange(5, 900, false) == RangeVerdict::Invalid);    // hardware fail
+  CHECK(classifyRange(255, 0xFFFF, false) == RangeVerdict::Invalid);  // I2C error
+
   // Xbox report
   uint8_t rep[16] = {0x00, 0x80, 0xff, 0xff, 0x00, 0x80, 0x00, 0x80, 0, 0, 0, 0, 3, 0x49, 0x08, 0};
   PadReport pr{};

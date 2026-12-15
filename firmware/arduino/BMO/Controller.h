@@ -286,7 +286,7 @@ static bool startMotors() {
 static bool canArm(String& why) {
   if (!BMO_MOTOR_TEST_ENABLED) why = "motors disabled in LocalConfig.h";
   else if (!pwmReady || !motorTaskReady) why = "motor driver not ready";
-  else if (!rangeFresh()) why = "distance sensor not giving valid readings (DIST)";
+  else if (!rangeFresh()) why = "distance sensor not working (DIST)";
   else if (!padConnected(0)) why = "controller 1 not connected";
   else return true;
   return false;
@@ -306,7 +306,8 @@ static void updateDrive() {
     return;
   }
   if (!rangeFresh()) {
-    disarmDrive("distance sensor invalid or stale");
+    motorRequest.store(0);
+    if (!rangeRecovering()) disarmDrive("distance sensor not working");
     return;
   }
   if (!padConnected(0)) {
@@ -331,8 +332,8 @@ static void updateDrive() {
   if (m.forwardBlocked != driveForwardBlocked) {
     driveForwardBlocked = m.forwardBlocked;
     if (m.forwardBlocked) {
-      driveNotice = "Obstacle ahead: forward refused";
-      Serial.println("DRIVE: obstacle within 20 cm - forward refused, reverse allowed");
+      driveNotice = "Obstacle ahead: stopped";
+      Serial.println("DRIVE: obstacle within 20 cm - stopped (pull back to reverse)");
     }
   }
   motorLeaseAt.store(millis());

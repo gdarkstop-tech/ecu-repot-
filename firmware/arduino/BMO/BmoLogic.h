@@ -110,6 +110,28 @@ inline bool isCameraCommand(const char* transcript) {
   return false;
 }
 
+// ---------------------------------------------------------------- front distance (VL53L0X)
+// status = the sensor's RangeStatus (255 = I2C/driver error); mm = Adafruit readRangeResult()
+// (0xFFFF when status is 4). Nothing within range ("phase fail", status 4) = CLEAR: the robot
+// keeps driving. Too close, or a weak reading that is near, = BLOCKED. A broken sensor = INVALID.
+enum class RangeVerdict { Clear, Blocked, Invalid };
+
+inline RangeVerdict classifyRange(uint8_t status, uint16_t mm, bool wasBlocked, uint16_t stopMM = 200,
+                                  uint16_t releaseMM = 220) {
+  switch (status) {
+    case 4: return RangeVerdict::Clear;      // nothing in front within the sensor's range
+    case 3: return RangeVerdict::Blocked;    // closer than the sensor's minimum distance
+    case 0:
+      if (mm == 0 || mm <= stopMM) return RangeVerdict::Blocked;
+      if (mm >= releaseMM) return RangeVerdict::Clear;
+      return wasBlocked ? RangeVerdict::Blocked : RangeVerdict::Clear;  // 2 cm hysteresis
+    case 1:                                  // noisy (sigma) or weak (signal) reading:
+    case 2:                                  // clear only if it says far away
+      return (mm != 0xFFFF && mm >= releaseMM) ? RangeVerdict::Clear : RangeVerdict::Blocked;
+    default: return RangeVerdict::Invalid;   // hardware fail, I2C error
+  }
+}
+
 // ---------------------------------------------------------------- driving
 // Left stick: Y forward/back, X steering. Dead zone, then at most 125/255 duty (~49 %).
 inline int axisDuty(int a) {
