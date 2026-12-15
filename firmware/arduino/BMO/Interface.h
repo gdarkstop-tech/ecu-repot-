@@ -21,7 +21,7 @@ static int shownPair[2] = {0, 0};
 static uint16_t prevButtons[2] = {0, 0};
 static int prevDir[2] = {0, 0};
 static uint32_t dirAt[2] = {0, 0};
-static bool shownArmed = false;
+static bool shownArmed = false, shownWifi = false;
 
 static void navigate(int p);
 static void showPage();
@@ -243,6 +243,12 @@ static void updatePage() {
     String s = String(modeChoice ? "2 players" : "1 player") + "  " +
                (levelChoice == 0 ? "Easy" : levelChoice == 1 ? "Medium" : "Hard");
     stateSlot->set(s, INK, MINT);
+  }
+  bool wifiUp = WiFi.status() == WL_CONNECTED;
+  if (wifiUp != shownWifi && BMO_WIFI_SSID[0]) {
+    shownWifi = wifiUp;
+    if (!BMO_DEVICE_TOKEN[0]) uiMessage("Wi-Fi OK, but no device token in LocalConfig.h");
+    else uiMessage(wifiUp ? (muted ? "Wi-Fi OK. Press Mute, then Talk" : "Wi-Fi OK. Press Talk") : "Wi-Fi lost");
   }
   if (driveNotice.length()) {
     uiMessage(driveNotice);

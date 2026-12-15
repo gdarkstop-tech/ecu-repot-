@@ -142,10 +142,16 @@ struct TextSlot {
   }
 };
 
-// Re-sends every screen setting (same values as LovyanGFX 1.3.1's ILI9488 start-up list) in case
-// a corrupted byte changed one. Nothing visible changes. ~30 bytes.
+// Re-sends LovyanGFX 1.3.1's whole ILI9488 start-up list (plus Sleep Out and the colour mode)
+// in case the screen lost its settings: a power dip or a corrupted byte can reset it or put it
+// to sleep, which shows as a WHITE screen. If it was awake, nothing visible changes (~40 bytes).
+// The picture itself is then restored by the band repair (whole screen within 24 s).
 static void reassertPanel() {
   if (!screenReady) return;
+  tft.startWrite();
+  tft.writeCommand(0x11);  // Sleep Out (no effect when already awake)
+  tft.endWrite();
+  delay(5);                // datasheet: 5 ms before the next command
   static const uint8_t kSettings[] = {
       0xC0, 2, 0x17, 0x15,              // power control 1
       0xC1, 1, 0x41,                    // power control 2
@@ -155,12 +161,13 @@ static void reassertPanel() {
       0xB6, 3, 0x02, 0x22, 0x3B,        // display function control
       0xB7, 1, 0xC6,                    // entry mode
       0xF7, 4, 0xA9, 0x51, 0x2C, 0x82,  // adjust control 3
+      0x3A, 1, 0x66,                    // colour mode: 18 bit (the only SPI mode)
       0x13, 0,                          // normal display mode on
       0x38, 0,                          // idle mode off
       0x20, 0,                          // inversion off
       0x29, 0,                          // display on
   };
-  tft.setRotation(ROTATION);  // orientation (MADCTL) and colour format
+  tft.setRotation(ROTATION);  // orientation (MADCTL)
   tft.startWrite();
   for (size_t i = 0; i < sizeof(kSettings);) {
     tft.writeCommand(kSettings[i++]);
