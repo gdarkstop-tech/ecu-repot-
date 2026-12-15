@@ -1,0 +1,157 @@
+# BMO V19: audit of V18.1, what changed, and how to test it
+
+V19 is the unified Arduino firmware in `firmware/arduino/BMO/` (and the camera sketch in
+`firmware/arduino/BMO_Camera/`). It started from the V18.1 ZIP (committed unchanged as the
+baseline, so `git diff` shows every change).
+
+## Status: what is verified and what is not
+
+| Check | Result |
+|---|---|
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ 1,539,759 B flash (48 %), 68,944 B RAM |
+| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ 1,113,671 B |
+| Host unit tests: `tests/logic_test.cpp` (51 checks: ctx rules, audio format, audio path, photo phrases, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), chess perft 1–4, XO Hard exhaustive, Connect Four | ✅ all pass |
+| The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
+| The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
+| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+
+## What was wrong in V18.1 (and is fixed in V19)
+
+Severity: 🔴 breaks a main feature, 🟠 serious, 🟡 minor.
+
+| # | Problem in V18.1 | Evidence | V19 |
+|---|---|---|---|
+| 1 🔴 | **Every spoken question failed with HTTP 415.** It sent `Content-Type: application/octet-stream` (or `audio/wav`); the gateway accepts only `audio/L16;rate=16000;channels=1`. | `gateway/robot_gateway/app.py` `_parse_l16`; the live gateway answered 415 | Sends exactly `audio/L16;rate=16000;channels=1`. Verified live: HTTP 200. |
+| 2 🔴 | **`LANG AR`/`LANG EN` did nothing**: the header was `X-Robot-Language`; the gateway reads `X-Robot-Lang`. | `app.py` `turn_audio` headers | `X-Robot-Lang` header, plus `"lang"` in typed questions. |
+| 3 🟠 | **Buttons missed presses.** Buttons were read only by the main loop, which blocks for 0.7–3.7 s while drawing at 1 MHz (a full-screen fill = 460 KB = 3.7 s). The face was redrawn (~1.5 s) every 6.5 s for a "blink" that was never visible. | arithmetic from the code | A 5 ms button task queues presses; the face erases only its own shapes (blink = eyes only, ~0.1 s); menus share the mint background, so changing page no longer fills the screen. |
+| 4 🟠 | **Home page froze for 4.5 s every 15 s** while it scanned for saved controllers. | `loop()` → `pairPad(i, true)` (blocking scan) | All Bluetooth pairing/reconnecting runs in its own task. |
+| 5 🟠 | **Controllers: double presses and frozen games.** Pad state was treated as "gone" 300 ms after the last report. Xbox controllers may report only on change, so a held button produced a second press, and Ping Pong/Tank paddles stopped while a stick was held. | `getPad()` in `Controller.h` | Menus and games use the last report while connected. Driving still requires a report ≤ 300 ms old (unchanged safety). |
+| 6 🟠 | **Robotic, harsh voice**: the 24 kHz answer was resampled to 16 kHz by dropping samples (no filter). | `decodeAudio()` | The speaker now plays at the answer's own rate (24 kHz). No resampling. |
+| 7 🟠 | Chess redrew its header every second (0.55 s of blocking per second). | `pollPads()` timer | Header redrawn only when it changes; text is replaced, not the whole bar. |
+| 8 🟠 | The camera's photo could be an old frame (1 frame buffer, "grab when empty"); the camera picture was upside down (no flip). | `BMO_Camera.ino` | 2 buffers + "grab latest" + 1 frame discarded; `set_vflip` + `set_hmirror` (`ROTATE_180`). |
+| 9 🟡 | Conversation memory rules: an empty/invalid `ctx` was kept instead of cleared; `ignore: true` replies showed an error. | docs/PROTOCOL.md | Rules implemented and unit-tested. |
+| 10 🟡 | Talk always recorded exactly 5 s. | `MIC_SAMPLES` | Stops ~1.2 s after you stop talking (switchable: `VAD OFF`), or when Talk is pressed again; 8 s maximum. If it never hears clear speech it records the full 8 s and sends it (never throws your question away). |
+| 11 🟡 | Network task stack 12 KB for two TLS connections + JSON. | `startNet()` | 16 KB, pinned to core 0. |
+| 12 🟡 | No way to tell *why* Arabic speech is silent. | — | `SPEECHTEST AR` asks the gateway which voice works and prints the provider error + fix hint; clear messages for 401/415/429/5xx; voice quota message. |
+| 13 🟡 | The screen driver lacked the long-run measures proven in Flat 1.5. | `docs/TFT_TEST.md` | Chip-select pulse + window sent twice, all settings re-sent every 2 s, and a band repair: one 20-row band repainted every 1.5 s (drawn off-screen first, so it does not flicker). |
+| 14 🟡 | Dead code: V17 motor test, an unused anti-aliased face renderer, and an 82 KB embedded speech clip. | — | Removed. `TONE` plays a 1 s 440 Hz test tone instead of the speech clip. |
+
+### New in V19
+
+- **Arabic answers on the screen**: the gateway already sends Arabic shaped for display
+  (`display.long_text`); V19 draws it right-to-left with the U8g2 Arabic font (needs the
+  **U8g2** library; set `BMO_ARABIC_TEXT 0` at the top of `BMO.ino` to build without it).
+- **Arabic voice choice**: Settings → "Arabic voice" or `VOICE FAHAD|SULTAN|LULWA|DEFAULT`
+  (sent as `X-Robot-Voice`; English answers keep the gateway's English voice, Troy).
+- **Photos on BMO's screen**: after `PHOTO` (or saying "take a picture" / "صورني") the photo
+  is shown for 10 s (needs the V19 camera sketch: new `GET /photo` with the camera key).
+- **Driving with an obstacle in front**: forward is refused, **pure reverse is allowed** (the
+  sensor sees only the front). An invalid or stale reading still disarms. See the decision below.
+- **Talk again = send now**; Talk while BMO speaks = interrupt it and listen.
+- **Screen speed test**: `SPI 2`, `SPI 4`... (saved). If the picture breaks: `SPI 1`, or hold
+  **Stop** while powering on (resets to 1 MHz).
+- `SCREEN` restarts the screen; `HEAL OFF` turns the band repair off.
+
+### Unchanged on purpose
+
+Pins and wiring (no GPIO changes), NVS (only BMO's own namespaces `bmo18settings`,
+`bmo18stats`, `bmo18pads` are written; V18 language/volume carry over), TLS verification
+(never disabled), the device token (local only), the camera on LAN only, motor duty limit
+(~49 %), the 150 ms motor lease, Stop read directly by the motor task, game logic (tested).
+
+## Decisions for you
+
+1. **Distance sensor in open space.** The VL53L0X reports "out of range" (status 4) when nothing
+   is within ~1.2 m. V18 and V19 treat that as **invalid**, so driving is locked in open space.
+   This is the safe choice. If you want "nothing in range" to count as clear (with signal errors
+   still locked), tell me and I will change it with a test.
+2. **Screen speed.** Everything is 1 MHz until you test faster speeds with the capacitor
+   installed (step 10). Even 4 MHz would make every screen change 4× faster.
+3. **Gateway Arabic maths (not firmware).** "ما حاصل جمع سبعة وخمسة؟" gets a maths *drill*
+   instead of "12": the word "جمع" switches the tutor to maths practice, and "وخمسة" (with the
+   attached "و") is not parsed. "كم سبعة زائد خمسة؟" works. This needs a gateway fix + deploy.
+
+## How to install (Arduino IDE)
+
+1. Library Manager: install **LovyanGFX** (1.3.1), **NimBLE-Arduino** (2.x), **ArduinoJson**
+   (7.x), **Adafruit VL53L0X**, and **U8g2** (by oliver, for the Arabic font).
+2. Put the folder `BMO` somewhere new (not over V18). **Copy your filled `LocalConfig.h` from
+   V18 into it** (it works unchanged). The blank one in the ZIP must be replaced.
+3. Open `BMO/BMO.ino`. Tools: Board **ESP32S3 Dev Module**, USB CDC On Boot **Disabled**,
+   Flash Size **16MB**, Partition **16M Flash (3MB APP/9.9MB FATFS)**, PSRAM **OPI PSRAM**,
+   Flash Mode **QIO 80MHz**, Upload Speed **115200**, **Erase All Flash Before Sketch Upload:
+   Disabled**, Port **COM7**.
+4. Verify, then Upload. Serial Monitor: **115200**, line ending **Newline**.
+
+## Hardware test (in this order; stop at the first failure and send the Serial log)
+
+Put the robot on a box so the **wheels cannot touch anything** for all steps. For extra safety
+unplug the motor wires from the DRV8833 OUT pins until step 9.
+
+1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
+   `BMO 19.0 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
+   *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
+2. **Buttons**: Mute → "Microphone on: press Talk" (face changes from `muted` to `neutral`).
+   Stop → "Stopped". Each press reacts once, even right after a face change. The eyes blink
+   every 4–7 s.
+3. **Speaker**: `TONE` → a clear 1 s beep. `VOLUME 40` / `VOLUME 80` change the loudness.
+4. **Microphone**: `MIC` → talk for 4 s → you hear yourself. `MIC peak=` lines should rise
+   while you speak (note the `floor` value).
+5. **Gateway**: `HEALTH` → `Gateway OK, version 0.7.2`. `SPEECHTEST AR` →
+   `Arabic voice OK: canopylabs/orpheus-arabic-saudi voice=...`.
+6. **Typed questions**: `ASK what is seven plus five?` → Serial `AI turn HTTP 200`,
+   `BMO (en, ...): ...12...`, `AI audio HTTP 200, audio/L16;rate=24000;channels=1`,
+   `BMO SPEAKING: ... at 24000 Hz`, and you hear it. Then `ASK كم سبعة زائد خمسة؟` → Arabic text
+   on the screen, Arabic speech.
+7. **Voice**: press Talk, ask a question, stop talking. It should send by itself about 1 s
+   later (`RECORDED x s (you stopped talking)`), then `YOU SAID: ...`, the answer on screen
+   and spoken. Try Arabic too. `LANG AR` / `LANG EN` / `LANG AUTO` force the language;
+   `VOICE FAHAD` / `SULTAN` / `LULWA` choose the Arabic voice.
+8. **Controllers**: Settings → "Pair controller 1" (or `PAIR1`) while holding the Xbox pair
+   button. `PADSTATUS` while you move the sticks: `reports=` must increase, `x/y` change. Then
+   controller 2 (`PAIR2`). Navigate: A opens, B goes back, D-pad moves.
+9. **Games**: Games menu, each of the 7 (`GAME 1` … `GAME 7 2P`). X = 1P/2P, Y = level.
+   Snake: A pauses. Pong: A serves; the paddle must follow a stick that is *held still*.
+10. **Camera**: upload `BMO_Camera.ino` to the ESP32-CAM (board AI Thinker ESP32-CAM; set Wi-Fi
+    and a 12+ character password at the top). Its Serial Monitor prints `Camera IP: ...`; put
+    `http://<that IP>` and the same password in `LocalConfig.h`, upload BMO again. `PHOTO` →
+    the photo appears on BMO for 10 s, upright. Browser: `http://<IP>/latest` (user `bmo`).
+    Say "take a picture" or "صورني" after Talk → photo + answer.
+11. **Driving (wheels lifted!)**: reconnect the motor wires. `DIST` → a valid distance. `DRIVE`,
+    then X on the controller (or `ARM`). Release LB, centre the stick, hold LB, push slowly:
+    both wheels forward? If one turns backwards: `FLIPA` or `FLIPB` (tell me which). Release LB
+    → stops at once. Hand 15 cm in front of the sensor → forward refused, pulling back still
+    works. Stop button → disarmed. Turning the controller off → disarmed.
+12. **Screen speed (optional)**: `SPI 2`, wait 5 minutes; `SPI 4`, wait 5 minutes. Note the
+    highest speed with no wrong pixels. If it breaks: `SPI 1` or hold Stop at power-on.
+13. **Long run**: leave it on the face page 30 minutes. Note any stray lines or wrong colours
+    (the band repair should remove them within 24 s).
+
+Send back: the Serial log of each failed step, which `FLIP` was needed, the highest good `SPI`
+speed, and the `MIC ... floor=` values when quiet and when talking.
+
+## Serial commands
+
+`STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
+`VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
+`VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
+`GAME 1..7 [2P] [EASY|HARD]` · `UP DOWN LEFT RIGHT A B X Y PAUSE STATS` ·
+`PAIR1 PAIR2 PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB` · `PHOTO` · `SPI <1-20> SCREEN HEAL ON|OFF`
+
+## Files
+
+| File | Contents |
+|---|---|
+| `BMO.ino` | settings, certificates, `setup()`/`loop()` |
+| `BmoLogic.h` | pure logic, unit-tested on a PC (`tests/logic_test.cpp`) |
+| `Settings.h` | saved settings |
+| `Display.h` | ILI9488 driver with the proven timing and repair measures, text helpers |
+| `Range.h` | VL53L0X |
+| `Audio.h` | speaker (any rate), microphone, end of speech |
+| `Buttons.h` | button task |
+| `BMO_Network.h` | Wi-Fi, gateway, camera, diagnostics (background task) |
+| `Controller.h` | Xbox controllers (Bluetooth task), motors and driving rules |
+| `Games.h`, `Chess.h`, `BoardLogic.h` | the 7 games |
+| `Face.h` | face and the message area (English/Arabic) |
+| `Interface.h` | pages, input, Serial commands, network results |

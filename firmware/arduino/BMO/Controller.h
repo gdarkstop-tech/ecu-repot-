@@ -1,75 +1,340 @@
 #pragma once
+// Two Xbox 1708 controllers over BLE (NimBLE), and driving with DRV8833 (IN1..IN4 = 39..42).
+// All pairing and reconnecting runs in a background task ("BMO-ble", core 0): a 4 s scan never
+// freezes the screen or the buttons. Notes:
+//  - Menus and games use the controller's LAST report while it is connected (Xbox controllers
+//    may send a report only when something changes).
+//  - Driving uses only FRESH reports (<= 300 ms old): a stale controller stops the wheels.
+//  - Driving needs ARM + the deadman (LB held) + a centred stick first; it is never automatic.
 #include <atomic>
 #include <Preferences.h>
-struct PadState {int x=0,y=0,rx=0,ry=0;uint16_t buttons=0;uint8_t hat=0;uint32_t at=0;bool valid=false;};
-static constexpr uint16_t PA=1,PB=2,PX=8,PY=16,PLB=64,PRB=128,PMENU=2048;
-static PadState padData[2];static NimBLEClient* padClient[2]={};
-static NimBLERemoteCharacteristic* padReport[2]={};
-static portMUX_TYPE padMux=portMUX_INITIALIZER_UNLOCKED;
-static String padAddress[2];static int padType[2]={0,0};
-static void padNotify(NimBLERemoteCharacteristic* c,uint8_t* p,size_t n,bool){
-  int i=c==padReport[0]?0:c==padReport[1]?1:-1;if(i<0)return;
+#include "BmoLogic.h"
+
+struct PadState {
+  int x = 0, y = 0, rx = 0, ry = 0;
+  uint16_t buttons = 0;
+  uint8_t hat = 0;
+  uint32_t at = 0, reports = 0;
+  bool valid = false;
+};
+static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PRB = 128, PVIEW = 1024, PMENU = 2048;
+static const uint32_t PAD_FRESH_MS = 300;
+
+static PadState padData[2];
+static NimBLEClient* padClient[2] = {nullptr, nullptr};
+static NimBLERemoteCharacteristic* padReport[2] = {nullptr, nullptr};
+static portMUX_TYPE padMux = portMUX_INITIALIZER_UNLOCKED;
+static String padAddress[2];              // BLE task only
+static std::atomic<bool> padKnown[2];     // a paired address is saved
+static std::atomic<int> pairState[2];     // 0 idle, 1 working, 2 paired, 3 failed
+static QueueHandle_t bleQueue = nullptr;
+static std::atomic<bool> bleBusy{false}, bleReady{false};
+enum : uint8_t { BLE_PAIR = 0x10, BLE_RECONNECT = 0x20 };
+
+static bool padConnected(int i) { return padClient[i] && padClient[i]->isConnected(); }
+
+static void padNotify(NimBLERemoteCharacteristic* c, uint8_t* p, size_t n, bool) {
+  int i = c == padReport[0] ? 0 : c == padReport[1] ? 1 : -1;
+  bmo::PadReport rep;
+  if (i < 0 || !bmo::parseXboxReport(p, n, rep)) return;
+  portENTER_CRITICAL(&padMux);
+  PadState& s = padData[i];
+  s.x = rep.x;
+  s.y = rep.y;
+  s.rx = rep.rx;
+  s.ry = rep.ry;
+  s.hat = rep.hat;
+  s.buttons = rep.buttons;
+  s.at = millis();
+  s.reports++;
+  s.valid = true;
+  portEXIT_CRITICAL(&padMux);
+}
+
+class PadLinkCallbacks : public NimBLEClientCallbacks {
+  void onDisconnect(NimBLEClient* c, int reason) override {
+    int i = c == padClient[0] ? 0 : c == padClient[1] ? 1 : -1;
+    if (i < 0) return;
+    portENTER_CRITICAL(&padMux);
+    padData[i] = PadState{};
+    portEXIT_CRITICAL(&padMux);
+    Serial.printf("P%d disconnected (reason %d)\n", i + 1, reason);
+  }
+};
+static PadLinkCallbacks padLinkCallbacks;
+
+// Last report while connected (menus, games).
+static PadState padLive(int i) {
   PadState s;
-  // HID report ID 1, Xbox BLE firmware 5.x descriptor, payload excludes report ID.
-  if(n==16 && (p[12]&15)<=8){s.x=int(le16(p))-32768;s.y=int(le16(p+2))-32768;s.rx=int(le16(p+4))-32768;s.ry=int(le16(p+6))-32768;s.hat=p[12]&15;s.buttons=le16(p+13)&0x7fff;s.valid=true;s.at=millis();}
-  portENTER_CRITICAL(&padMux);padData[i]=s;portEXIT_CRITICAL(&padMux);
+  portENTER_CRITICAL(&padMux);
+  s = padData[i];
+  portEXIT_CRITICAL(&padMux);
+  if (!padConnected(i) || !s.valid) s = PadState{};
+  return s;
 }
-static PadState getPad(int i){PadState s;portENTER_CRITICAL(&padMux);s=padData[i];portEXIT_CRITICAL(&padMux);if(!padClient[i]||!padClient[i]->isConnected()||millis()-s.at>300)s.valid=false;if(!s.valid)s=PadState{};return s;}
-static void clearPad(int i){portENTER_CRITICAL(&padMux);padData[i]=PadState{};portEXIT_CRITICAL(&padMux);}
-static bool bindPad(int i,const NimBLEAdvertisedDevice* dev){
-  if(!dev)return false;
-  if(padClient[i]&&padClient[i]->isConnected())return true;
-  if(!padClient[i])padClient[i]=NimBLEDevice::createClient();if(!padClient[i])return false;
-  clearPad(i);padReport[i]=nullptr;
-  auto c=padClient[i];c->setConnectTimeout(5000);c->setConnectionParams(12,24,0,150);
-  if(!c->connect(dev))return false;
-  if(!c->secureConnection()){c->disconnect();return false;}
-  auto svc=c->getService("1812");if(!svc){c->disconnect();return false;}
-  // Locate report via 0x2908 Report Reference, not just the first HID characteristic.
-  for(auto chr:svc->getCharacteristics(true)){
-    if(chr->getUUID()!=NimBLEUUID("2a4d")||!chr->canNotify())continue;
-    auto d=chr->getDescriptor(NimBLEUUID("2908"));if(!d)continue;auto v=d->readValue();
-    if(v.size()!=2||v.data()[0]!=1||v.data()[1]!=1)continue;
-    padReport[i]=chr;if(chr->subscribe(true,padNotify)){padAddress[i]=dev->getAddress().toString().c_str();Preferences prefs;if(prefs.begin("bmo18pads",false)){prefs.putString(i?"p2":"p1",padAddress[i]);prefs.end();}Serial.printf("P%d paired; verify PADSTATUS and input layout\n",i+1);return true;}padReport[i]=nullptr;
-  }c->disconnect();return false;
+// Only a report from the last 300 ms (driving).
+static PadState padFresh(int i) {
+  PadState s = padLive(i);
+  if (s.valid && millis() - s.at > PAD_FRESH_MS) s = PadState{};
+  return s;
 }
-static void pairPad(int i,bool knownOnly=false){
-  if(!bleInitialized){NimBLEDevice::init("BMO-V18");NimBLEDevice::setSecurityAuth(true,false,true);NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);bleInitialized=true;}
-  auto scan=NimBLEDevice::getScan();scan->setActiveScan(true);scan->setMaxResults(35);scan->clearResults();
-  Serial.printf("P%d scan: hold Xbox pair button; motors off\n",i+1);auto results=scan->getResults(4500,false);
-  bool ok=false;int matches=0;const NimBLEAdvertisedDevice* candidate=nullptr;
-  for(int j=0;j<results.getCount();++j){auto d=results.getDevice(j);if(!d)continue;String name=d->getName().c_str(),addr=d->getAddress().toString().c_str();name.toLowerCase();
-    if(addr==padAddress[1-i])continue;
-    if(knownOnly?addr==padAddress[i]:name.indexOf("xbox")>=0){candidate=d;++matches;}}
-  if(matches==1)ok=bindPad(i,candidate);scan->clearResults();
-  if(!ok)Serial.printf("P%d pair failed (candidates %d); only one new Xbox should advertise\n",i+1,matches);
+
+// ---------------------------------------------------------------- BLE task
+static bool bindPad(int i, const NimBLEAdvertisedDevice* dev) {
+  if (!dev) return false;
+  if (padConnected(i)) return true;
+  if (!padClient[i]) {
+    padClient[i] = NimBLEDevice::createClient();
+    if (!padClient[i]) return false;
+    padClient[i]->setClientCallbacks(&padLinkCallbacks, false);
+  }
+  padReport[i] = nullptr;
+  auto c = padClient[i];
+  c->setConnectTimeout(5000);
+  c->setConnectionParams(12, 24, 0, 60);  // 15-30 ms interval; link loss noticed within 0.6 s
+  if (!c->connect(dev)) return false;
+  if (!c->secureConnection()) {
+    c->disconnect();
+    return false;
+  }
+  auto svc = c->getService("1812");
+  if (!svc) {
+    c->disconnect();
+    return false;
+  }
+  // The gamepad input report: HID report characteristic whose Report Reference says id 1, input.
+  for (auto chr : svc->getCharacteristics(true)) {
+    if (chr->getUUID() != NimBLEUUID("2a4d") || !chr->canNotify()) continue;
+    auto d = chr->getDescriptor(NimBLEUUID("2908"));
+    if (!d) continue;
+    auto v = d->readValue();
+    if (v.size() != 2 || v.data()[0] != 1 || v.data()[1] != 1) continue;
+    padReport[i] = chr;
+    if (chr->subscribe(true, padNotify)) {
+      padAddress[i] = dev->getAddress().toString().c_str();
+      Preferences prefs;
+      if (prefs.begin("bmo18pads", false)) {
+        prefs.putString(i ? "p2" : "p1", padAddress[i]);
+        prefs.end();
+      }
+      padKnown[i] = true;
+      return true;
+    }
+    padReport[i] = nullptr;
+  }
+  c->disconnect();
+  return false;
 }
-static void printPads(){for(int i=0;i<2;i++){auto p=getPad(i);Serial.printf("P%d conn=%d fresh=%d x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x\n",i+1,padClient[i]&&padClient[i]->isConnected(),p.valid,p.x,p.y,p.rx,p.ry,p.hat,p.buttons);}}
-static bool driveMode=false,driveArmed=false,driveNeutral=false;
-static bool motorTaskReady=false;
+
+// knownOnly: reconnect the saved address; otherwise pair the one Xbox that is advertising.
+static bool pairPad(int i, bool knownOnly) {
+  auto scan = NimBLEDevice::getScan();
+  scan->setActiveScan(true);
+  scan->setMaxResults(35);
+  scan->clearResults();
+  if (!knownOnly) Serial.printf("P%d: scanning 4.5 s - hold the Xbox pair button until it blinks fast\n", i + 1);
+  NimBLEScanResults results = scan->getResults(knownOnly ? 3000 : 4500, false);
+  int matches = 0;
+  const NimBLEAdvertisedDevice* candidate = nullptr;
+  for (int j = 0; j < results.getCount(); ++j) {
+    auto d = results.getDevice(j);
+    if (!d) continue;
+    String name = d->getName().c_str(), addr = d->getAddress().toString().c_str();
+    name.toLowerCase();
+    if (addr == padAddress[1 - i]) continue;  // the other player's controller
+    bool match = knownOnly ? (padAddress[i].length() && addr == padAddress[i]) : name.indexOf("xbox") >= 0;
+    if (match) {
+      candidate = d;
+      ++matches;
+    }
+  }
+  bool ok = matches == 1 && bindPad(i, candidate);
+  scan->clearResults();
+  if (ok) Serial.printf("P%d %s - check with PADSTATUS\n", i + 1, knownOnly ? "reconnected" : "paired");
+  else if (!knownOnly)
+    Serial.printf("P%d pairing failed (%d Xbox controllers advertising; exactly one must be)\n", i + 1, matches);
+  return ok;
+}
+
+static void bleTask(void*) {
+  NimBLEDevice::init("BMO");
+  NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, secure connections
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  Preferences p;
+  if (p.begin("bmo18pads", true)) {
+    padAddress[0] = p.getString("p1", "");
+    padAddress[1] = p.getString("p2", "");
+    p.end();
+  }
+  padKnown[0] = padAddress[0].length() > 0;
+  padKnown[1] = padAddress[1].length() > 0;
+  bleReady = true;
+  for (;;) {
+    uint8_t req;
+    if (xQueueReceive(bleQueue, &req, portMAX_DELAY) != pdTRUE) continue;
+    int i = req & 1;
+    bool reconnect = (req & 0xF0) == BLE_RECONNECT;
+    bleBusy = true;
+    if (!reconnect) pairState[i] = 1;
+    bool ok = pairPad(i, reconnect);
+    if (!reconnect) pairState[i] = ok ? 2 : 3;
+    bleBusy = false;
+  }
+}
+
+static bool startBle() {
+  bleQueue = xQueueCreate(4, sizeof(uint8_t));
+  return bleQueue && xTaskCreatePinnedToCore(bleTask, "BMO-ble", 8192, nullptr, 1, nullptr, 0) == pdPASS;
+}
+
+static bool requestPair(int i, bool reconnectOnly) {
+  if (!bleQueue || bleBusy) return false;
+  uint8_t req = (reconnectOnly ? BLE_RECONNECT : BLE_PAIR) | (i & 1);
+  return xQueueSend(bleQueue, &req, 0) == pdTRUE;
+}
+
+static void printPads() {
+  for (int i = 0; i < 2; i++) {
+    PadState p = padLive(i);
+    Serial.printf("P%d connected=%d reports=%lu age=%ldms x=%d y=%d rx=%d ry=%d hat=%u buttons=%04x\n", i + 1,
+                  padConnected(i), (unsigned long)p.reports, p.valid ? (long)(millis() - p.at) : -1L, p.x, p.y, p.rx,
+                  p.ry, p.hat, p.buttons);
+  }
+}
+
+// ---------------------------------------------------------------- driving
+static const int motorPins[] = {39, 40, 41, 42};
+static bool reverseA = false;  // left wheel direction (FLIPA toggles, not saved)
+static bool reverseB = true;   // right wheel, mirrored mounting (FLIPB toggles, not saved)
+static bool pwmReady = false, motorTaskReady = false;
+static bool driveMode = false, driveArmed = false, driveNeutral = false, driveForwardBlocked = false;
 static std::atomic<uint32_t> motorLeaseAt{0};
-static void disarmDrive(){driveArmed=false;driveNeutral=false;motorRequest.store(0);}
-static int axisDuty(int a){if(abs(a)<6500)return 0;return constrain(a*125/32768,-125,125);}
-static void motorTask(void*){
-  int lastL=0,lastR=0;uint32_t zeroSince=millis();
-  for(;;){uint32_t req=motorRequest.load();int l=0,r=0;
-    if(digitalRead(14)==LOW){motorRequest.store(0);req=0;}
-    if(req&&millis()-motorLeaseAt.load()<=150){l=int(req&255)-128;r=int((req>>8)&255)-128;}
-    if(l*lastL<0||r*lastR<0){l=r=0;zeroSince=millis();}
-    if((l||r)&&millis()-zeroSince<80){l=r=0;}
-    if(!l&&!r&&(lastL||lastR))zeroSince=millis();
-    if(l!=lastL||r!=lastR){drivePair(39,40,abs(l),(l<0)!=reverseA);drivePair(41,42,abs(r),(r<0)!=reverseB);lastL=l;lastR=r;}
+static String driveNotice;  // set when the drive state changes, shown by the interface
+
+static void drivePair(int p, int q, int duty, bool reverse) {
+  if (reverse) {
+    ledcWrite(p, 0);
+    ledcWrite(q, duty);
+  } else {
+    ledcWrite(q, 0);
+    ledcWrite(p, duty);
+  }
+}
+
+static void disarmDrive(const char* why = nullptr) {
+  if (driveArmed && why) {
+    driveNotice = why;
+    Serial.printf("DRIVE DISARMED: %s\n", why);
+  }
+  driveArmed = false;
+  driveNeutral = false;
+  motorRequest.store(0);
+}
+
+// Independent of the main loop: the wheels stop if the loop stops renewing the 150 ms lease,
+// and whenever the Stop button (GPIO14) is low. Direction changes pass through 80 ms of zero.
+static void motorTask(void*) {
+  int lastL = 0, lastR = 0;
+  uint32_t zeroSince = millis();
+  for (;;) {
+    uint32_t req = motorRequest.load();
+    int l = 0, r = 0;
+    if (digitalRead(14) == LOW) {
+      motorRequest.store(0);
+      req = 0;
+    }
+    if (req && millis() - motorLeaseAt.load() <= 150) {
+      l = int(req & 255) - 128;
+      r = int((req >> 8) & 255) - 128;
+    }
+    if (l * lastL < 0 || r * lastR < 0) {
+      l = r = 0;
+      zeroSince = millis();
+    }
+    if ((l || r) && millis() - zeroSince < 80) l = r = 0;
+    if (!l && !r && (lastL || lastR)) zeroSince = millis();
+    if (l != lastL || r != lastR) {
+      drivePair(39, 40, abs(l), (l < 0) != reverseA);
+      drivePair(41, 42, abs(r), (r < 0) != reverseB);
+      lastL = l;
+      lastR = r;
+    }
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
-static void updateDrive(){
-  if(digitalRead(14)==LOW){disarmDrive();return;}
-  if(!driveMode||!driveArmed||!BMO_MOTOR_TEST_ENABLED||!pwmReady||!motorTaskReady||micActive||audioActive||netBusy||!rangeClear()){motorRequest.store(0);if(driveArmed&&!rangeClear())disarmDrive();return;}
-  PadState p=getPad(0);if(!p.valid){disarmDrive();return;}
-  if(!(p.buttons&PLB)){motorRequest.store(0);if(abs(p.x)<6500&&abs(p.y)<6500)driveNeutral=true;else driveNeutral=false;return;}
-  if(!driveNeutral){motorRequest.store(0);return;}
-  int throttle=axisDuty(-p.y),steer=axisDuty(p.x);int l=constrain(throttle+steer,-125,125),r=constrain(throttle-steer,-125,125);
-  motorLeaseAt.store(millis());motorRequest.store((l||r)?uint32_t((l+128)|((r+128)<<8)):0);
+
+static bool startMotors() {
+  int attached = 0;
+  for (int p : motorPins) {
+    if (!ledcAttach(p, 20000, 8)) break;
+    attached++;
+    ledcWrite(p, 0);
+  }
+  pwmReady = attached == 4;
+  if (!pwmReady) {  // never leave a half-configured driver: all pins plain LOW
+    for (int i = 0; i < attached; i++) ledcDetach(motorPins[i]);
+    for (int p : motorPins) {
+      pinMode(p, OUTPUT);
+      digitalWrite(p, LOW);
+    }
+    return false;
+  }
+  motorTaskReady = xTaskCreatePinnedToCore(motorTask, "BMO-motors", 3072, nullptr, 4, nullptr, 1) == pdPASS;
+  return motorTaskReady;
 }
 
-static void loadPads(){Preferences p;if(p.begin("bmo18pads",true)){padAddress[0]=p.getString("p1", "");padAddress[1]=p.getString("p2", "");p.end();}}
+static bool canArm(String& why) {
+  if (!BMO_MOTOR_TEST_ENABLED) why = "motors disabled in LocalConfig.h";
+  else if (!pwmReady || !motorTaskReady) why = "motor driver not ready";
+  else if (!rangeFresh()) why = "distance sensor not giving valid readings (DIST)";
+  else if (!padConnected(0)) why = "controller 1 not connected";
+  else return true;
+  return false;
+}
+
+static void updateDrive() {
+  if (digitalRead(14) == LOW) {
+    disarmDrive("Stop button");
+    return;
+  }
+  if (!driveMode || !driveArmed) {
+    motorRequest.store(0);
+    return;
+  }
+  if (!BMO_MOTOR_TEST_ENABLED || !pwmReady || !motorTaskReady || micActive || audioActive || netBusy) {
+    motorRequest.store(0);
+    return;
+  }
+  if (!rangeFresh()) {
+    disarmDrive("distance sensor invalid or stale");
+    return;
+  }
+  if (!padConnected(0)) {
+    disarmDrive("controller 1 disconnected");
+    return;
+  }
+  PadState p = padFresh(0);
+  if (!p.valid) {  // no recent report: stop, stay armed
+    motorRequest.store(0);
+    return;
+  }
+  if (!(p.buttons & PLB)) {  // deadman released
+    motorRequest.store(0);
+    driveNeutral = abs(p.x) < 6500 && abs(p.y) < 6500;
+    return;
+  }
+  if (!driveNeutral) {  // LB was pressed with the stick off centre
+    motorRequest.store(0);
+    return;
+  }
+  bmo::DriveMix m = bmo::mixDrive(p.x, p.y, rangeBlocked);
+  if (m.forwardBlocked != driveForwardBlocked) {
+    driveForwardBlocked = m.forwardBlocked;
+    if (m.forwardBlocked) {
+      driveNotice = "Obstacle ahead: forward refused";
+      Serial.println("DRIVE: obstacle within 20 cm - forward refused, reverse allowed");
+    }
+  }
+  motorLeaseAt.store(millis());
+  motorRequest.store((m.left || m.right) ? uint32_t((m.left + 128) | ((m.right + 128) << 8)) : 0);
+}

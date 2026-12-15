@@ -1,0 +1,125 @@
+// Host tests for BmoLogic.h:  g++ -std=c++17 -I../BMO logic_test.cpp -o logic_test && ./logic_test
+#include <cassert>
+#include <cstdio>
+#include <string>
+
+#include "../BMO/BmoLogic.h"
+
+using namespace bmo;
+
+static int checks = 0;
+#define CHECK(x) (assert(x), ++checks)
+
+int main() {
+  // ctx rules (docs/PROTOCOL.md "Conversation memory")
+  CHECK(ctxAction(false, nullptr) == CtxAction::Keep);
+  CHECK(ctxAction(true, "") == CtxAction::Clear);
+  CHECK(ctxAction(true, "abc-_DEF012=") == CtxAction::Replace);
+  CHECK(ctxAction(true, "abc def") == CtxAction::Clear);
+  CHECK(ctxAction(true, std::string(3000, 'a').c_str()) == CtxAction::Replace);
+  CHECK(ctxAction(true, std::string(3001, 'a').c_str()) == CtxAction::Clear);
+
+  // audio content type
+  uint32_t rate = 0;
+  CHECK(parseL16("audio/L16;rate=24000;channels=1", &rate) == 1 && rate == 24000);
+  CHECK(parseL16("audio/l16; rate=16000", &rate) == 1 && rate == 16000);
+  CHECK(parseL16("audio/L16;rate=24000;channels=2", &rate) == -1);
+  CHECK(parseL16("audio/L16;rate=96000", &rate) == -1);
+  CHECK(parseL16("application/json", &rate) == 0);
+  CHECK(parseL16(nullptr, &rate) == 0);
+
+  // audio path
+  CHECK(safeAudioPath("/v1/turns/XQtWAr7K-l_z/audio"));
+  CHECK(!safeAudioPath("https://evil.example/v1/x"));
+  CHECK(!safeAudioPath("/v1/turns/../../x"));
+  CHECK(!safeAudioPath("/v1/turns/a b"));
+  CHECK(!safeAudioPath("/v2/turns/x"));
+
+  // photo by voice: transcript phrases only
+  CHECK(isCameraCommand("Take a picture."));
+  CHECK(isCameraCommand("  take a photo!"));
+  CHECK(isCameraCommand("BMO, take a picture?"));
+  CHECK(isCameraCommand("\xd8\xb5\xd9\x88\xd8\xb1\xd9\x86\xd9\x8a\xd8\x9f"));      // صورني؟
+  CHECK(isCameraCommand("\xd8\xae\xd8\xaf \xd8\xb5\xd9\x88\xd8\xb1\xd8\xa9."));     // خد صورة.
+  CHECK(!isCameraCommand("can you take a picture of the moon"));
+  CHECK(!isCameraCommand("picture"));
+  CHECK(!isCameraCommand(""));
+
+  // driving: dead zone, 49 % cap, front sensor blocks forward only
+  CHECK(axisDuty(6000) == 0 && axisDuty(-6000) == 0);
+  CHECK(axisDuty(32767) == 124 && axisDuty(-32768) == -125);
+  DriveMix m = mixDrive(0, -32768, false);  // stick fully up = forward
+  CHECK(m.left == 125 && m.right == 125 && !m.forwardBlocked);
+  m = mixDrive(0, -32768, true);
+  CHECK(m.left == 0 && m.right == 0 && m.forwardBlocked);
+  m = mixDrive(0, 32767, true);  // reverse is allowed when the front is blocked
+  CHECK(m.left == -124 && m.right == -124 && !m.forwardBlocked);
+  m = mixDrive(32767, 0, true);  // spinning in place swings the front: refused
+  CHECK(m.left == 0 && m.right == 0 && m.forwardBlocked);
+  m = mixDrive(32767, 0, false);
+  CHECK(m.left == 124 && m.right == -124);
+
+  // Xbox report
+  uint8_t rep[16] = {0x00, 0x80, 0xff, 0xff, 0x00, 0x80, 0x00, 0x80, 0, 0, 0, 0, 3, 0x49, 0x08, 0};
+  PadReport pr{};
+  CHECK(parseXboxReport(rep, 16, pr));
+  CHECK(pr.x == 0 && pr.y == 32767 && pr.hat == 3 && pr.buttons == 0x0849);  // A, X, LB, Menu
+  CHECK(!parseXboxReport(rep, 15, pr));
+  rep[12] = 9;
+  CHECK(!parseXboxReport(rep, 16, pr));
+
+  // end of speech: quiet room 40, speech 1500 for 1 s, then quiet
+  {
+    SpeechEnd vad;
+    int i = 0;
+    SpeechEnd::Result r = SpeechEnd::Continue;
+    for (; i < 10; i++) r = vad.update(40);
+    CHECK(vad.floorLevel == 40);
+    for (; i < 60 && r == SpeechEnd::Continue; i++) r = vad.update(1500);
+    CHECK(vad.speechSeen && r == SpeechEnd::Continue);
+    int quiet = 0;
+    while (r == SpeechEnd::Continue) { r = vad.update(50); quiet++; }
+    CHECK(r == SpeechEnd::Ended && quiet == 60);  // 1.2 s of quiet ends the recording
+  }
+  {
+    SpeechEnd vad;  // nobody speaks: stop after 4 s
+    SpeechEnd::Result r = SpeechEnd::Continue;
+    int n = 0;
+    while (r == SpeechEnd::Continue) { r = vad.update(60); n++; }
+    CHECK(r == SpeechEnd::NoSpeech && n == 200);
+  }
+  {
+    SpeechEnd vad;  // short pauses inside a sentence do not end it
+    SpeechEnd::Result r = SpeechEnd::Continue;
+    for (int i = 0; i < 10; i++) vad.update(40);
+    for (int k = 0; k < 5 && r == SpeechEnd::Continue; k++) {
+      for (int i = 0; i < 25; i++) r = vad.update(1200);
+      for (int i = 0; i < 40; i++) r = vad.update(45);  // 0.8 s pause
+    }
+    CHECK(r == SpeechEnd::Continue);
+  }
+
+  // line wrapping, 1 "pixel" per byte
+  auto w = [](const char*, int len) { return len; };
+  Span sp[8];
+  const char* en = "seven plus five equals twelve";
+  int n = wrapLines(en, false, 12, w, sp, 8);
+  CHECK(n == 3);
+  CHECK(std::string(en + sp[0].start, sp[0].len) == "seven plus");
+  CHECK(std::string(en + sp[1].start, sp[1].len) == "five equals");
+  CHECK(std::string(en + sp[2].start, sp[2].len) == "twelve");
+  // visual-order RTL: logical "w1 w2 w3 w4" is stored as "w4 w3 w2 w1"; the first line on
+  // screen must hold the logically first words, i.e. the END of the stored string.
+  const char* rtl = "four three two one";
+  n = wrapLines(rtl, true, 10, w, sp, 8);
+  CHECK(n == 2);
+  CHECK(std::string(rtl + sp[0].start, sp[0].len) == "two one");
+  CHECK(std::string(rtl + sp[1].start, sp[1].len) == "four three");
+  n = wrapLines("averyveryverylongword x", false, 5, w, sp, 8);  // a word wider than a line
+  CHECK(n == 2 && sp[0].len == 21);
+  CHECK(wrapLines("   ", false, 10, w, sp, 8) == 0);
+  CHECK(wrapLines("a b c d e f", false, 1, w, sp, 3) == 3);  // maxLines respected
+
+  printf("BmoLogic: %d checks PASS\n", checks);
+  return 0;
+}
