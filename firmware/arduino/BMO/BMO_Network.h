@@ -367,7 +367,11 @@ static void runTurn(const NetRequest& q, NetResult& r) {
     r.error = "";
   }
   String path = (const char*)(doc["audio"]["path"] | "");
-  if (!path.length()) return;  // text-only answer
+  if (!path.length()) {  // text-only answer: the gateway puts the reason in "warnings"
+    String why = (const char*)(doc["warnings"][0] | "");
+    r.error = "the gateway sent no voice" + (why.length() ? " (" + why + ")" : String(""));
+    return;
+  }
   if (!bmo::safeAudioPath(path.c_str())) {
     r.error = "Voice path refused";
     return;

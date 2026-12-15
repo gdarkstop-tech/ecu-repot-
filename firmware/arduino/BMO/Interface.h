@@ -23,7 +23,9 @@ static int prevDir[2] = {0, 0};
 static uint32_t dirAt[2] = {0, 0};
 static bool shownArmed = false, shownWifi = false;
 static uint32_t padTestUntil = 0;  // PADTEST: controller presses are only shown, nothing acts on them
-static String bootNotice;          // why the board restarted, shown once 10 s after start-up
+static String laterNotice;         // a message shown later: why the board restarted, why no voice
+static uint32_t laterNoticeAt = 0;
+static uint32_t lastInputAt = 0, lastFullReset = 0;  // the automatic screen restart waits for quiet
 
 static void navigate(int p);
 static void showPage();
@@ -256,9 +258,9 @@ static void updatePage() {
     uiMessage(driveNotice);
     driveNotice = "";
   }
-  if (bootNotice.length() && now > 10000) {  // after the Wi-Fi message, so it is not replaced at once
-    uiMessage(bootNotice);
-    bootNotice = "";
+  if (laterNotice.length() && (int32_t)(now - laterNoticeAt) >= 0) {
+    uiMessage(laterNotice);
+    laterNotice = "";
   }
   for (int i = 0; i < 2; i++) {
     int st = pairState[i].load();
@@ -270,6 +272,29 @@ static void updatePage() {
   }
 }
 
+// Full screen restart: hardware RESET and the whole start-up, exactly as at power-on (the proven
+// path), then the page is painted again. ~4.5 s at 1 MHz, with a short white flash.
+// The message on the face (an answer, for example) is kept.
+static bool restartScreen() {
+  MsgLine keep[3];
+  int keepCount = msgCount;
+  for (int i = 0; i < 3; i++) keep[i] = msgLines[i];
+  bool ok = startScreen(cfg.spiMHz, MINT);
+  shownPage = -2;  // the start-up painted the screen mint
+  screenDark = photoOnScreen = false;
+  forgetWidgets();
+  if (game >= 0) gameFull = gameDirty = true;
+  else showPage();
+  if (game < 0 && (page == PAGE_FACE || page == PAGE_FACES) && shownPage == page && keepCount) {
+    msgErase();  // the page's default line, then the message that was on the screen
+    for (int i = 0; i < 3; i++) msgLines[i] = keep[i];
+    msgCount = keepCount;
+    msgRedraw();
+  }
+  lastReassert = lastHeal = lastFullReset = millis();
+  return ok;
+}
+
 // Keeps the screen correct over long runs: settings re-sent every 0.5 s, and the mint pages
 // repainted in 20-row bands (one every 1.5 s, the whole screen in 24 s). The page is drawn
 // off-screen first and only the finished band is sent, so nothing flickers. The band is sent
@@ -278,6 +303,13 @@ static void updatePage() {
 static void screenMaintenance() {
   if (!screenReady || audioActive || micActive || motorRequest.load()) return;
   uint32_t now = millis();
+  // Automatic full restart (AUTORESET), as a safety net for a screen that broke completely.
+  // Never during a game, a photo, driving, a question to the AI, or within 5 s of a press.
+  if (cfg.autoReset && now - lastFullReset >= (uint32_t)cfg.autoReset * 1000u && game < 0 && !photoOnScreen &&
+      !driveArmed && !netBusy && now - lastInputAt > 5000) {
+    restartScreen();
+    return;
+  }
   if (reassertMs && now - lastReassert >= reassertMs) {
     lastReassert = now;
     reassertPanel();
@@ -458,10 +490,11 @@ static void handleNetwork() {
         break;
       }
       Serial.printf("BMO (%s, %s): %s\n", r->lang.c_str(), r->emotion.c_str(), r->text.c_str());
-      if (r->error.length()) Serial.println("VOICE: " + r->error);
+      String noVoice = r->error;  // why there is no voice (empty = there is one)
       if (r->photo) Serial.println("PHOTO TAKEN (open the camera's /latest page to see it)");
       faceEmotion = r->emotion;
       faceUntil = millis() + 6000;
+      if (game < 0 && page != PAGE_FACE) navigate(PAGE_FACE);  // the answer is shown and spoken on the face
       if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
       bool here = page == PAGE_FACE && game < 0;
       if (here && !photoOnScreen) {
@@ -471,11 +504,19 @@ static void handleNetwork() {
       }
       if (r->pcm && here) {
         if (playReply(r->pcm, r->samples, r->rate)) {
-          Serial.printf("BMO SPEAKING: %.1f s at %lu Hz\n", r->samples / (float)r->rate, (unsigned long)r->rate);
+          Serial.printf("BMO SPEAKING: %.1f s at %lu Hz, volume %d%%\n", r->samples / (float)r->rate,
+                        (unsigned long)r->rate, cfg.volume);
           r->pcm = nullptr;  // owned by the speaker now
         } else {
-          Serial.println("SPEAKER: could not start");
+          noVoice = audioReady ? "the speaker could not start" : "the speaker did not start at power-on (check its wires)";
         }
+      } else if (r->pcm) {
+        noVoice = "not spoken during a game";
+      }
+      if (noVoice.length()) {  // shown on the screen after the answer has been read
+        Serial.println("NO VOICE: " + noVoice);
+        laterNotice = "No voice: " + noVoice;
+        laterNoticeAt = millis() + 6000;
       }
       break;
     }
@@ -541,6 +582,7 @@ static void settingsAction(int i) {
 }
 
 static void uiInput(int dx, int dy, uint16_t edge, int who) {
+  lastInputAt = millis();
   if (photoOnScreen) {
     if (edge) showPage();
     return;
@@ -691,6 +733,7 @@ static void pollPads() {
 
 static void handleButtons() {
   for (int b; (b = nextButton()) >= 0;) {
+    lastInputAt = millis();
     if (b == BTN_STOP) {
       stopAll();
       if (game >= 0) {
@@ -732,7 +775,7 @@ static void printStatus() {
   Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d heal=%d | heap=%u psram=%u\n", langName(cfg.lang),
                 arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.heal, (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram());
-  Serial.printf("last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", restartWhy,
+  Serial.printf("screen full restart every %d s (0 = off) | last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", cfg.autoReset, restartWhy,
                 (unsigned)restartCount, (unsigned long)(millis() / 1000));
   Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING",
                 BMO_DEVICE_TOKEN[0] ? "set" : "MISSING", cameraConfigured() ? "set" : "not set",
@@ -746,11 +789,12 @@ static void printHelp() {
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..7 [2P] [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR1 PAIR2 PADSTATUS PADTEST\n"
-      "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN HEAL ON|OFF KEEP <ms>\n"
+      "DRIVE ARM DISARM DIST FLIPA FLIPB | PHOTO | SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>\n"
       "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
 }
 
 static void command(String cmd) {
+  lastInputAt = millis();
   cmd.trim();
   String up = cmd;
   up.toUpperCase();
@@ -873,13 +917,12 @@ static void command(String cmd) {
     Serial.printf("SCREEN SPI %d MHz (saved). If the picture breaks: SPI 1, or hold Stop while powering on\n", mhz);
   } else if (up == "SCREEN") {
     stopAll();
-    bool ok = startScreen(cfg.spiMHz, MINT);
-    shownPage = -2;
-    screenDark = photoOnScreen = false;
-    forgetWidgets();
-    if (game >= 0) gameFull = gameDirty = true;
-    else showPage();
-    Serial.printf("SCREEN RESTART %s\n", ok ? "ok" : "FAILED");
+    Serial.printf("SCREEN RESTART %s\n", restartScreen() ? "ok" : "FAILED");
+  } else if (up.startsWith("AUTORESET")) {
+    cfg.autoReset = constrain(arg(9).toInt(), 0, 600);
+    saveSettings();
+    if (cfg.autoReset) Serial.printf("SCREEN FULL RESTART EVERY %d s (saved)\n", cfg.autoReset);
+    else Serial.println("SCREEN FULL RESTART OFF (saved)");
   } else if (up.startsWith("KEEP ")) {  // screen test: how often all settings are re-sent
     reassertMs = (uint32_t)constrain(arg(5).toInt(), 0, 60000);
     if (reassertMs) Serial.printf("SCREEN SETTINGS RE-SENT EVERY %lu ms (test only, not saved)\n", (unsigned long)reassertMs);

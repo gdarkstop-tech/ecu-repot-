@@ -12,7 +12,7 @@
 // 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
 // answers are printed in the Serial Monitor only.
 #define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.2"
+#define BMO_VERSION "19.3"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -241,7 +241,10 @@ void setup() {
   noteRestart();
   Serial.printf("\nBMO %s starting (last restart: %s, %u unexpected since power-on)\n", BMO_VERSION, restartWhy,
                 (unsigned)restartCount);
-  if (restartUnexpected) bootNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
+  if (restartUnexpected) {  // shown 10 s after start-up, after the Wi-Fi message
+    laterNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
+    laterNoticeAt = 10000;
+  }
   loadSettings();
   pinMode(14, INPUT_PULLUP);
   if (digitalRead(14) == LOW && cfg.spiMHz != 1) {  // Stop held at power-on: safe screen speed
