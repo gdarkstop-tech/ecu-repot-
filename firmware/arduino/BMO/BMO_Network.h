@@ -178,7 +178,8 @@ static void capturePhoto(NetResult& r) {
     h.end();
     Serial.printf("CAMERA snapshot HTTP %d\n", s);
     if (s != 200) {
-      r.error = s == -1000 ? "Camera URL invalid" : s == 401 ? "Camera password does not match" : s < 0 ? "Camera not reachable" : "Camera HTTP " + String(s);
+      String at = trimSlash(BMO_CAMERA_URL).substring(7);  // the address BMO tried, without http://
+      r.error = s == -1000 ? "Camera URL invalid" : s == 401 ? "Camera password does not match" : s < 0 ? "Camera not reachable: " + at : "Camera HTTP " + String(s);
       return;
     }
   }

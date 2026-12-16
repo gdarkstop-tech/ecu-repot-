@@ -25,6 +25,9 @@ busy (a known ESP32-CAM problem). `BMO_Camera.ino` now:
 
 - runs the camera at 10 MHz with one frame buffer that is filled only when a photo is asked for;
 - uses a little more JPEG compression (quality 14 instead of 12);
+- prints its state every 10 s (not set / camera failed / Wi-Fi connecting / "Camera IP: ..." with the
+  exact `BMO_CAMERA_URL` line), so it is seen whenever the Serial Monitor is opened; BMO says
+  `Camera not reachable: <address>` with the address it tried;
 - keeps a frame only if it is a whole JPEG (starts FFD8, ends FFD9), with up to 4 tries; the
   Serial Monitor prints `Photo taken: N bytes, whole JPEG` or `Frame 1 incomplete ...`.
   Checked on a PC: a whole JPEG passes, one cut at 43 % is refused, padding after the end is fine.

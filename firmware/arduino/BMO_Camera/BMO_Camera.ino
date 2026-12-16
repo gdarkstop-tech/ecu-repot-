@@ -18,7 +18,7 @@ static const char CAMERA_PASSWORD[] = "";  // 12+ characters, the same as BMO_CA
 static const bool ROTATE_180 = true;        // the camera is mounted upside down
 
 WebServer server(80);
-static bool cameraReady = false;
+static bool cameraReady = false, configured = false;
 static uint8_t* latest = nullptr;
 static size_t latestSize = 0;
 
@@ -122,10 +122,8 @@ static void latestForBrowser() {
 
 void setup() {
   Serial.begin(115200);
-  if (!WIFI_SSID[0] || strlen(CAMERA_PASSWORD) < 12) {
-    Serial.println("Set WIFI_SSID, WIFI_PASSWORD and a 12+ character CAMERA_PASSWORD at the top of this sketch.");
-    return;
-  }
+  configured = WIFI_SSID[0] && strlen(CAMERA_PASSWORD) >= 12;
+  if (!configured) return;  // loop() keeps saying what is missing
   camera_config_t c = {};
   c.ledc_channel = LEDC_CHANNEL_0;
   c.ledc_timer = LEDC_TIMER_0;
@@ -188,13 +186,15 @@ void setup() {
 }
 
 void loop() {
-  static bool wasOnline = false;
   bool online = WiFi.status() == WL_CONNECTED;
-  if (online && !wasOnline) {
-    Serial.print("Camera IP: ");
-    Serial.println(WiFi.localIP());
-  }
-  wasOnline = online;
   if (cameraReady && online) server.handleClient();
+  static uint32_t lastReport = 0;  // the state every 10 s, so it is seen whenever the monitor opens
+  if (!lastReport || millis() - lastReport >= 10000) {
+    lastReport = millis() | 1;
+    if (!configured) Serial.println("NOT SET: fill WIFI_SSID, WIFI_PASSWORD and a 12+ character CAMERA_PASSWORD at the top of this sketch, then upload again.");
+    else if (!cameraReady) Serial.println("Camera initialization failed: check the board is an AI Thinker ESP32-CAM and the ribbon cable.");
+    else if (!online) Serial.printf("Wi-Fi: connecting to \"%s\" (status %d). It must be 2.4 GHz and the password right.\n", WIFI_SSID, (int)WiFi.status());
+    else Serial.printf("Camera IP: %s  ->  in BMO's LocalConfig.h: BMO_CAMERA_URL = \"http://%s\"\n", WiFi.localIP().toString().c_str(), WiFi.localIP().toString().c_str());
+  }
   delay(5);
 }
