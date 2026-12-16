@@ -41,23 +41,23 @@ int main() {
   std::srand(7);
   // ---- a conversation, as the face page shows it
   begin("face");
-  const char* idle = "Press Talk and ask me something!";
+  // hands-free (V20): BMO listens by itself; while you talk the screen does not change
+  const char* idle = "Just talk to me! (Talk = mute)";
   face(F_NEUTRAL, false, idle, 1400);
   face(F_NEUTRAL, true, idle, 130);
-  face(F_NEUTRAL, false, idle, 900);
-  face(F_LISTENING, false, "Listening... (Talk again = send now)", 1800);
+  face(F_NEUTRAL, false, idle, 2000);
   face(F_THINKING, false, "Thinking...", 1500);
   const char* reply = "7 + 5 = 12. Great question!";
   face(F_SPEAKING, false, reply, 1800);
   face(faceForEmotion("happy"), false, reply, 1300);
   face(faceForEmotion("happy"), true, reply, 130);
   face(faceForEmotion("happy"), false, reply, 900);
-  face(F_LISTENING, false, "Listening... (Talk again = send now)", 1300);
+  face(F_NEUTRAL, false, reply, 1600);  // the answer stays until the next message
   face(F_THINKING, false, "Thinking...", 1200);
   face(F_SPEAKING, false, "Wow, the sun is a star!", 1600);
   face(faceForEmotion("surprised"), false, "Wow, the sun is a star!", 1500);
   face(faceForEmotion("love"), false, "I like you too!", 1600);
-  face(F_NEUTRAL, false, idle, 1600);
+  face(F_MUTED, false, "Muted: press Talk to listen again", 1600);
 
   // ---- every face in the gallery (one second each)
   begin("faces");

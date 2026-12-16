@@ -131,6 +131,19 @@ int main() {
     }
     CHECK(r == SpeechEnd::Continue);
   }
+  {
+    SpeechEnd vad;  // hands-free: a 100 ms click is not speech, 120 ms of sound is
+    vad.startRun = 6;
+    for (int i = 0; i < 10; i++) vad.update(40);
+    for (int i = 0; i < 5; i++) vad.update(1500);
+    vad.update(40);
+    CHECK(!vad.speechSeen);
+    for (int i = 0; i < 6; i++) vad.update(1500);
+    CHECK(vad.speechSeen && vad.voicedBlocks == 0);
+    for (int i = 0; i < 12; i++) vad.update(1200);
+    for (int i = 0; i < 4; i++) vad.update(45);
+    CHECK(vad.voicedBlocks == 12);  // only the loud blocks after the start count
+  }
 
   // line wrapping, 1 "pixel" per byte
   auto w = [](const char*, int len) { return len; };

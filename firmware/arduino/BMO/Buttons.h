@@ -1,7 +1,7 @@
 #pragma once
 // Two buttons to GND (INPUT_PULLUP): Talk GPIO13, Stop GPIO14. GPIO4 (broken Mute) is not used.
-// No mute: the microphone is always ready and records only after Talk is pressed. Both buttons
-// act the moment they are pressed (30 ms debounce), not on release.
+// BMO listens by itself (hands-free, see Interface.h); Talk mutes / unmutes. Both buttons act the
+// moment they are pressed (30 ms debounce), not on release.
 // A 5 ms task reads them, so no press is lost while the loop draws; Stop also zeroes the motor
 // request at once (the motor task reads GPIO14 itself too).
 enum ButtonId : uint8_t { BTN_TALK, BTN_STOP };

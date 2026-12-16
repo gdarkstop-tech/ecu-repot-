@@ -46,14 +46,14 @@ int main() {
   board[0] = board[4] = board[8] = 1; board[1] = board[2] = 2; finishGame(1); winner = 1;
   draw("game-xo-win");
   // ---- faces
-  facePage(F_NEUTRAL, false, "Press Talk and ask me something!", "face-neutral");
-  facePage(faceForEmotion("muted"), false, "D-pad: change face    B: back", "face-muted");  // in the face gallery
-  facePage(F_LISTENING, false, "Listening... (Talk again = send now)", "face-listening");
+  facePage(F_NEUTRAL, false, "Just talk to me! (Talk = mute)", "face-neutral");
+  facePage(F_MUTED, false, "Muted: press Talk to listen again", "face-muted");
+  facePage(F_LISTENING, false, "D-pad: change face    B: back", "face-listening");  // in the face gallery
   facePage(F_THINKING, false, "Thinking...", "face-thinking");
   facePage(faceForEmotion("happy"), false, "7 + 5 = 12. Great question!", "face-happy");
   facePage(faceForEmotion("surprised"), false, "Wow, the sun is a star!", "face-surprised");
   facePage(faceForEmotion("sad"), false, "Free limit reached: wait a minute", "face-sad");
   facePage(faceForEmotion("love"), false, "I like you too!", "face-love");
-  facePage(F_NEUTRAL, true, "(blink)", "face-blink");
+  facePage(F_NEUTRAL, true, "Just talk to me! (Talk = mute)", "face-blink");
   puts("ok");
 }

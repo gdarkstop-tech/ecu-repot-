@@ -179,6 +179,8 @@ class SpeechEnd {
  public:
   enum Result { Continue, Ended, NoSpeech };
   int floorLevel = 0, peakLevel = 0;
+  int startRun = 3;      // loud 20 ms blocks in a row that count as speech (hands-free uses more)
+  int voicedBlocks = 0;  // blocks with speech-level sound after it started
   bool speechSeen = false;
 
   Result update(int level) {
@@ -193,10 +195,11 @@ class SpeechEnd {
     int keep = floorLevel * 5 / 2 > kMinKeep ? floorLevel * 5 / 2 : kMinKeep;
     if (!speechSeen) {
       loudRun = level > start ? loudRun + 1 : 0;
-      if (loudRun >= 3) speechSeen = true;               // 60 ms of clear speech
+      if (loudRun >= startRun) speechSeen = true;        // 60 ms of clear speech (startRun 3)
       else if (blocks >= kNoSpeechBlocks) return NoSpeech; // 4 s without speech
       return Continue;
     }
+    if (level >= keep) voicedBlocks++;
     quietRun = level < keep ? quietRun + 1 : 0;
     if (quietRun >= kQuietBlocks && blocks >= kMinBlocks) return Ended;
     return Continue;

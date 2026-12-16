@@ -8,14 +8,40 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.9: 1,536,203 B flash (48 %), 67,088 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V20.0: 1,536,483 B flash (48 %), 67,088 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V19.8: 443,021 B |
-| Host unit tests: `tests/logic_test.cpp` (73 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
+| Host unit tests: `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (76 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
-| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), Talk without mute (V19.9), XO, driving |
+| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), hands-free listening (V20.0), XO, driving |
 
-## V19.9: no mute, Talk reacts at once
+## V20.0: hands-free: BMO listens by itself, Talk = mute
+
+Asked on the robot: "start unmuted, the button makes it muted, and use the AI all the time".
+
+- **BMO starts listening.** On the face page, when it is not muted, not speaking, not thinking,
+  not driving and not in a game, the microphone waits for speech. Once you talk (120 ms of
+  clear sound) it records, keeping the 0.4 s before your first word, and sends what you said
+  1.2 s after you stop. Then it answers and listens again (0.7 s after it stops speaking, so it
+  does not hear itself). No button is needed.
+- **Talk button = mute / unmute** on the face page. Muting also stops BMO talking and drops the
+  question in progress; the face shows `muted` and "Muted: press Talk to listen again". From any
+  other page (menus, a game) Talk goes back to the face, listening. Settings item 5 is now
+  "Microphone: listening / muted". Serial: `MUTE`, `UNMUTE`, `TALK` (= the button).
+  BMO always starts unmuted (not saved).
+- **Short sounds are not sent**: a click, a cough or a door needs more than ~0.2 s of
+  speech-level sound after it starts, or it is dropped (`HANDS-FREE: a short sound, not sent`).
+  The gateway also ignores recordings without words. Every sentence heard is one request on the
+  AI's free plan: mute BMO when it should not listen (TV, many people talking).
+- While BMO waits for speech the screen still blinks and repairs itself, the controller still
+  works and reconnects; while it records the screen pauses as before. The distance laser is off
+  while the microphone runs (it is only needed for driving, where BMO does not listen).
+- "Stop listening on silence" (`VAD ON/OFF`) is removed: hands-free always stops on silence.
+- Checked on a PC: `tests/handsfree_test.cpp` runs `Audio.h` with a fake microphone (9 s of
+  quiet room, a 100 ms click, then speech) and `logic_test.cpp` has 3 new checks; not yet on the
+  robot.
+
+## V19.9: no mute, Talk reacts at once (replaced by V20.0)
 
 Asked on the robot: "make it all the time unmuted so I can talk to the AI all the time", because
 holding Talk 1 s for mute felt laggy.
@@ -294,12 +320,12 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `neutral`. Serial shows
-   `BMO 19.9 starting (last restart: ...)`, `BMO 19.9 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 20.0 starting (last restart: ...)`, `BMO 20.0 ready: listening` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
-2. **Buttons**: press Talk → the face turns to `listening` at once; press Talk again → it
-   sends. Stop → "Stopped". Each press reacts once, even right after a face change. The eyes
-   blink every 4–7 s.
+2. **Buttons**: press Talk → "Muted: press Talk to listen again" and the `muted` face; press
+   Talk again → "I'm listening: just talk to me". Stop → "Stopped". Each press reacts once,
+   even right after a face change. The eyes blink every 4–7 s.
 3. **Speaker**: `TONE` → a clear 1 s beep. `VOLUME 40` / `VOLUME 80` change the loudness.
 4. **Microphone**: `MIC` → talk for 4 s → you hear yourself. `MIC peak=` lines should rise
    while you speak (note the `floor` value).
@@ -309,9 +335,10 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
    `BMO (en, ...): ...12...`, `AI audio HTTP 200, audio/L16;rate=24000;channels=1`,
    `BMO SPEAKING: ... at 24000 Hz`, and you hear it. Then `ASK كم سبعة زائد خمسة؟` → Arabic text
    on the screen, Arabic speech.
-7. **Voice**: press Talk, ask a question, stop talking. It should send by itself about 1 s
-   later (`RECORDED x s (you stopped talking)`), then `YOU SAID: ...`, the answer on screen
-   and spoken. Try Arabic too. `LANG AR` / `LANG EN` / `LANG AUTO` force the language;
+7. **Voice (hands-free)**: on the face page, not muted, just ask a question and stop talking.
+   Serial: `HEARD YOU: recording...`, about 1 s after you stop `RECORDED x s (you stopped
+   talking)`, then `YOU SAID: ...`, the answer on screen and spoken, then
+   `HANDS-FREE: waiting for you to talk` again. A clap should give `a short sound, not sent`. Try Arabic too. `LANG AR` / `LANG EN` / `LANG AUTO` force the language;
    `VOICE FAHAD` / `SULTAN` / `LULWA` choose the Arabic voice.
 8. **Controller**: Settings → "Pair the controller" (or `PAIR`) while holding the Xbox pair
    button until the logo flashes fast. `PADSTATUS` while you move the sticks: `reports=` must
@@ -340,9 +367,9 @@ values when quiet and when talking.
 
 ## Serial commands
 
-`STATUS HELP WIFI HEALTH` · `TALK ASK <text>` · `LANG AUTO|EN|AR` ·
+`STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
-`VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
+`STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..3 [EASY|HARD]` (XO, 4 in a Row, Ping Pong) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·
 `PAIR PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SCREEN AUTORESET <s>`
 

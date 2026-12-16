@@ -27,7 +27,7 @@ const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.333 x 7.5 in
 pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
 pres.title = "BMO: an AI robot friend";
-pres.subject = "ESP32-S3 educational robot, firmware V19.9: hardware, software and project report";
+pres.subject = "ESP32-S3 educational robot, firmware V20.0: hardware, software and project report";
 pres.author = "BMO project";
 const C = pres.SchemeColor;
 const W = 13.333;
@@ -135,20 +135,20 @@ function slide(layout, kick, title, sec) {
     const s = slide("TITLE", null, null, "Introduction");
     s.addText("BMO", { placeholder: "title" });
     s.addText("An AI robot friend that talks, plays and drives", { placeholder: "body" });
-    text(s, "ESP32-S3 educational robot  ·  firmware V19.9  ·  project report, December 2026", { x: 0.7, y: 4.75, w: 6.2, h: 0.7, fontSize: 16, color: C.background2 });
+    text(s, "ESP32-S3 educational robot  ·  firmware V20.0  ·  project report, December 2026", { x: 0.7, y: 4.75, w: 6.2, h: 0.7, fontSize: 16, color: C.background2 });
     text(s, "Arabic + English voice  ·  31 faces  ·  3 games  ·  Xbox driving  ·  camera", { x: 0.7, y: 5.5, w: 6.2, h: 0.4, fontSize: 14, color: C.accent1 });
     robot(s, 7.7, 1.15, 4.6, `${GIF}/bmo-face-talk.gif`, "BMO robot");
     notes(s, "ده مشروع BMO: روبوت تعليمي مبني على ESP32-S3.\n" +
       "بيسمع الطفل وبيرد عليه بالعربي والإنجليزي بصوت، وليه وش بيعبّر عن مشاعره، وبيلعب 3 ألعاب، وبيتحرك بذراع Xbox، وبياخد صور بكاميرا.\n" +
       "الوش اللي على الشاشة في الصورة دي متحرك: اترسم بنفس كود الروبوت الحقيقي (مش رسمة من برّه).\n" +
-      "الإصدار الحالي من الكود: V19.9.");
+      "الإصدار الحالي من الكود: V20.0.");
   }
 
   // =================================================================== 2. What BMO does
   {
     const s = slide("CONTENT", "OVERVIEW", "What BMO can do", "Introduction");
     const tiles = [
-      { img: `${REPO}/screens/face-listening.png`, t: "Talks and answers", d: "Ask by voice; BMO answers out loud" },
+      { img: `${REPO}/screens/face-listening.png`, t: "Talks and answers", d: "Just talk: BMO listens and answers" },
       { icon: "FaLanguage", t: "Arabic and English", d: "Hears, speaks and writes both" },
       { img: `${REPO}/screens/face-love.png`, t: "31 face expressions", d: "The face shows how BMO feels" },
       { img: `${REPO}/screens/game-connect4.png`, t: "3 games against BMO", d: "XO, 4 in a Row, Ping Pong" },
@@ -212,10 +212,10 @@ function slide(layout, kick, title, sec) {
       text(s, n, { x: 10.1, y, w: 2.6, h: 0.9, fontSize: 54, bold: true, color: C.accent6 });
       text(s, l, { x: 10.1, y: y + 0.88, w: 2.6, h: 0.4, fontSize: 16, color: C.accent5 });
     });
-    text(s, "GPIO4 (Mute) is no longer used: there is no mute, BMO is always ready.", { x: 10.1, y: 6.45, w: 2.7, h: 0.5, fontSize: 11, color: C.accent5, italic: true });
+    text(s, "GPIO4 (Mute) is no longer used: the Talk button mutes BMO.", { x: 10.1, y: 6.45, w: 2.7, h: 0.5, fontSize: 11, color: C.accent5, italic: true });
     notes(s, "دي صورة كل القطع متوصلة بالـ ESP32-S3 ومكتوب جنب كل سلك رقم الـ GPIO بتاعه.\n" +
       "عندنا 20 pin مستخدمة، و3 أنواع توصيل (SPI للشاشة، I2S للميكروفون والسماعة، I2C لحساس المسافة)، ومصدرين كهربا: باور بانك وبطارية ليثيوم.\n" +
-      "ملاحظة: زرار Mute على GPIO4 باظ، فبطّلنا نستخدمه خالص. ومن V19.9 مفيش Mute أصلًا: BMO جاهز على طول، والميكروفون بيسجل بس لما ندوس Talk.");
+      "ملاحظة: زرار Mute على GPIO4 باظ، فبطّلنا نستخدمه خالص. ومن V20.0 زرار Talk هو اللي بيعمل Mute وبيرجّعه، وBMO بيبدأ وهو بيسمع.");
   }
 
   // =================================================================== 5. Parts
@@ -321,10 +321,10 @@ function slide(layout, kick, title, sec) {
   {
     const s = slide("CONTENT", "SOFTWARE", "14 files, each with one job", "Software");
     const files = [
-      ["Interface.h", 702, "pages, menus, photo"], ["BMO_Network.h", 388, "Wi-Fi, AI, camera"], ["Controller.h", 306, "Xbox, motors, driving"],
-      ["BmoLogic.h", 290, "pure logic, PC-tested"], ["BMO.ino", 271, "start-up and main loop"], ["Audio.h", 239, "mic, speaker, silence"],
+      ["Interface.h", 726, "pages, menus, photo"], ["BMO_Network.h", 388, "Wi-Fi, AI, camera"], ["Controller.h", 306, "Xbox, motors, driving"],
+      ["BmoLogic.h", 293, "pure logic, PC-tested"], ["Audio.h", 279, "mic, speaker, listening"], ["BMO.ino", 275, "start-up and main loop"],
       ["Games.h", 213, "XO, 4 in a Row, Pong"], ["Face.h", 157, "31 faces, messages"], ["Display.h", 143, "screen driver, repair"],
-      ["Range.h", 66, "distance laser"], ["Settings.h", 45, "saved settings"], ["Buttons.h", 43, "button task"],
+      ["Range.h", 66, "distance laser"], ["Settings.h", 43, "saved settings"], ["Buttons.h", 43, "button task"],
       ["LocalConfig.h", 13, "Wi-Fi, keys (local only)"], ["BoardLogic.h", 4, "game winner, XO search"],
     ];
     const cw = 2.9, ch = 1.0, gx = 0.17, gy = 0.17, x0 = 0.6, y0 = 1.75;
@@ -346,14 +346,14 @@ function slide(layout, kick, title, sec) {
     });
     const tx = x0 + 2 * (cw + gx), ty = y0 + 3 * (ch + gy);
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: tx, y: ty, w: 2 * cw + gx, h: ch, rectRadius: 0.12, fill: { color: C.text2 }, line: { type: "none" }, objectName: "totals" });
-    text(s, [{ text: "2,880 lines of C++", options: { bold: true, fontSize: 18, color: C.background1, breakLine: true } },
+    text(s, [{ text: "2,949 lines of C++", options: { bold: true, fontSize: 18, color: C.background1, breakLine: true } },
       { text: "compiles to 1.54 MB: 48 % of the app space", options: { fontSize: 13, color: C.accent1 } }],
       { x: tx + 0.25, y: ty + 0.14, w: 2 * cw - 0.3, h: ch - 0.2 });
-    text(s, "Numbers = lines of code in V19.9. The camera has its own sketch: BMO_Camera.ino.", { x: 0.6, y: 6.55, w: 12, h: 0.3, fontSize: 12, color: C.accent5, italic: true });
+    text(s, "Numbers = lines of code in V20.0. The camera has its own sketch: BMO_Camera.ino.", { x: 0.6, y: 6.55, w: 12, h: 0.3, fontSize: 12, color: C.accent5, italic: true });
     notes(s, "الكود كله 14 ملف، كل ملف ليه شغلانة واحدة، والرقم جنب كل ملف هو عدد السطور.\n" +
-      "أكبر ملف Interface.h: الصفحات والقوايم وعرض الصورة.\nBmoLogic.h فيه المنطق الصافي اللي بنختبره على الكمبيوتر من غير الروبوت (73 اختبار).\n" +
+      "أكبر ملف Interface.h: الصفحات والقوايم وعرض الصورة.\nBmoLogic.h فيه المنطق الصافي اللي بنختبره على الكمبيوتر من غير الروبوت (76 اختبار).\n" +
       "LocalConfig.h فيه باسورد الواي فاي والتوكن، وده بيفضل على جهازنا بس، مبيترفعش على GitHub.\n" +
-      "الإجمالي 2,880 سطر، والبرنامج بعد الـ compile حجمه 1.54 ميجا (48% من المساحة).\nالكاميرا ليها برنامج لوحده: BMO_Camera.ino.");
+      "الإجمالي 2,949 سطر، والبرنامج بعد الـ compile حجمه 1.54 ميجا (48% من المساحة).\nالكاميرا ليها برنامج لوحده: BMO_Camera.ino.");
   }
 
   // =================================================================== 11. Faces (dark)
@@ -382,11 +382,11 @@ function slide(layout, kick, title, sec) {
     const s = slide("CONTENT_DARK", "FUNCTIONS  ·  TALKING", "A conversation, step by step", "Functions");
     screen(s, `${GIF}/bmo-face-talk.gif`, 0.8, 1.85, 6.9, "conversation animation", true);
     const steps = [
-      ["Press Talk", "face: listening"],
-      ["Stop talking", "BMO sends about 1.2 s later (or press Talk again)"],
+      ["Just talk", "BMO listens by itself: no button"],
+      ["Stop talking", "BMO sends what you said 1.2 s later"],
       ["Thinking", "the question goes to the AI gateway"],
       ["Speaking", "the answer on the screen and the speaker"],
-      ["Emotion", "a matching face for a few seconds"],
+      ["Emotion, then listens again", "a matching face; listening 0.7 s after it stops"],
     ];
     steps.forEach(([t, d], i) => {
       const y = 1.85 + i * 0.98;
@@ -396,11 +396,11 @@ function slide(layout, kick, title, sec) {
       text(s, t, { x: 9.15, y: y - 0.02, w: 3.6, h: 0.36, fontSize: 17, bold: true, color: C.background1 });
       text(s, d, { x: 9.15, y: y + 0.33, w: 3.6, h: 0.6, fontSize: 14, color: C.accent1 });
     });
-    text(s, "No mute: BMO is always ready  ·  Talk while BMO speaks = interrupt it", { x: 0.8, y: 6.65, w: 6.9, h: 0.3, fontSize: 11, color: C.accent1, italic: true, align: "center" });
-    notes(s, "دي محادثة كاملة على الشاشة (الصورة متحركة):\n1) الطفل يدوس Talk، الوش يبقى listening.\n" +
-      "2) لما يسكت، BMO بيبعت لوحده بعد حوالي 1.2 ثانية (أو يدوس Talk تاني عشان يبعت على طول). أقصى تسجيل 8 ثواني.\n" +
-      "3) Thinking: السؤال راح للسيرفر.\n4) Speaking: الإجابة مكتوبة على الشاشة ومسموعة من السماعة.\n5) بعدها الوش بياخد الإحساس اللي الذكاء الاصطناعي اختاره.\n" +
-      "ومفيش Mute خالص: BMO جاهز على طول، والزرار بيستجيب أول ما ينداس، والميكروفون بيسجل بس بعد Talk.");
+    text(s, "Talk button = mute / unmute  ·  muting also stops BMO talking", { x: 0.8, y: 6.65, w: 6.9, h: 0.3, fontSize: 11, color: C.accent1, italic: true, align: "center" });
+    notes(s, "دي محادثة كاملة على الشاشة (الصورة متحركة):\n1) الطفل بيتكلم على طول، من غير ما يدوس أي زرار: BMO بيسمع لوحده.\n" +
+      "2) لما يسكت، BMO بيبعت الكلام لوحده بعد حوالي 1.2 ثانية. أقصى تسجيل 8 ثواني، والأصوات القصيرة زي التصفيق مبتتبعتش.\n" +
+      "3) Thinking: السؤال راح للسيرفر.\n4) Speaking: الإجابة مكتوبة على الشاشة ومسموعة من السماعة.\n5) بعدها الوش بياخد الإحساس اللي الذكاء الاصطناعي اختاره، وبعد ما يخلص كلام بـ 0.7 ثانية يرجع يسمع تاني (عشان ميسمعش صوته هو).\n" +
+      "زرار Talk بيعمل Mute أو بيرجّعه، وآخر صورة في الحركة هي وش الـ Mute.");
   }
 
   // =================================================================== 13. AI pipeline
@@ -616,12 +616,12 @@ function slide(layout, kick, title, sec) {
   {
     const s = slide("CONTENT", "USES", "Everything can also be tested from a PC", "Uses");
     const groups = [
-      ["FaComments", "Voice", ["TALK  ·  ASK <text>  ·  VOLUME <0-100>", "LANG AR / EN / AUTO  ·  SPEECHTEST AR", "VOICE FAHAD / SULTAN / LULWA"]],
+      ["FaComments", "Voice", ["MUTE  ·  UNMUTE  ·  TALK  ·  ASK <text>", "LANG AR / EN / AUTO  ·  SPEECHTEST AR", "VOICE FAHAD / SULTAN / LULWA  ·  VOLUME"]],
       ["FaDesktop", "Screen and pages", ["HOME  ·  FACE  ·  FACES  ·  GAMES", "SETTINGS  ·  CAMERA", "SCREEN  ·  AUTORESET <seconds>"]],
       ["FaGamepad", "Games and controller", ["GAME 1..3 [EASY / HARD]", "UP  ·  DOWN  ·  LEFT  ·  RIGHT  ·  A  ·  B  ·  X  ·  Y", "PAIR  ·  PADSTATUS"]],
       ["FaCar", "Driving", ["DRIVE  ·  ARM  ·  DISARM  ·  STOP", "DIST  ·  SPEED <20-100>  ·  WHEELS", "FLIPA  ·  FLIPB"]],
       ["FaCamera", "Camera", ["PHOTO"]],
-      ["FaVial", "Checks", ["STATUS  ·  WIFI  ·  HEALTH", "TONE  ·  MIC  ·  PLAY", "VAD ON / OFF"]],
+      ["FaVial", "Checks", ["STATUS  ·  WIFI  ·  HEALTH", "TONE  ·  MIC  ·  PLAY"]],
     ];
     for (let i = 0; i < 6; i++) {
       const [ic, t, d] = groups[i], col = i % 2, row = Math.floor(i / 2);
@@ -646,7 +646,7 @@ function slide(layout, kick, title, sec) {
       ["Nov 30", "Colour + games", "3.5\" colour screen, games, voice choice"],
       ["Dec 1–13", "Screen bring-up", "33 test versions until the screen was stable"],
       ["Dec 15", "V18.1 → V19", "audit: voice, language, buttons fixed; V19.1–19.6 from robot tests"],
-      ["Dec 16", "V19.7–19.9", "22 % less code, whole camera photo, no mute"],
+      ["Dec 16", "V19.7–20.0", "22 % less code, whole camera photo, hands-free"],
     ];
     const y = 3.35, x0 = 1.65, x1 = 11.68, step = (x1 - x0) / (ev.length - 1);
     s.addShape(pres.shapes.LINE, { x: x0, y, w: x1 - x0, h: 0, line: { color: C.accent1, width: 4 }, objectName: "timeline line" });
@@ -657,7 +657,7 @@ function slide(layout, kick, title, sec) {
       text(s, t, { x: cx - 1.0, y: y + 0.45, w: 2.0, h: 0.4, fontSize: 16, bold: true, align: "center" });
       text(s, e, { x: cx - 1.0, y: y + 0.88, w: 2.0, h: 1.4, fontSize: 13, color: C.accent5, align: "center" });
     });
-    const st = [["68", "commits in the project history"], ["33", "screen test versions"], ["10", "firmware versions in 2 days (V19–V19.9)"]];
+    const st = [["69", "commits in the project history"], ["33", "screen test versions"], ["11", "firmware versions in 2 days (V19–V20.0)"]];
     st.forEach(([n, l], i) => {
       const x = 0.6 + i * 4.1;
       text(s, n, { x, y: 5.7, w: 1.1, h: 0.8, fontSize: 40, bold: true, color: C.accent6, align: "right", valign: "middle" });
@@ -665,7 +665,7 @@ function slide(layout, kick, title, sec) {
     });
     notes(s, "التسلسل الزمني:\n- 23 نوفمبر: صممنا وش BMO.\n- 29 نوفمبر: الأمان وحساس المسافة وذراع Xbox والصوت العربي.\n- 30 نوفمبر: الشاشة الملونة والألعاب واختيار الصوت.\n" +
       "- 1 لـ 13 ديسمبر: تشغيل الشاشة: 33 نسخة تجربة لحد ما بقت مستقرة.\n- 15 ديسمبر: راجعنا نسخة V18.1 كلها وعملنا V19، وبعدها V19.1 لـ V19.6 من تجارب الروبوت الحقيقي.\n" +
-      "- 16 ديسمبر: V19.7: الكود أصغر 22% وصورة الكاميرا بتطلع كاملة، وبعدها V19.8 (الصورة بتوصل كاملة على الواي فاي) وV19.9 (مفيش Mute).\nكل خطوة متسجلة في GitHub (68 commit).");
+      "- 16 ديسمبر: V19.7: الكود أصغر 22% وصورة الكاميرا بتطلع كاملة، وبعدها V19.8 (الصورة بتوصل كاملة على الواي فاي) وV20.0 (BMO بيسمع لوحده، وزرار Talk بيعمل Mute).\nكل خطوة متسجلة في GitHub (69 commit).");
   }
 
   // =================================================================== 23. Problems solved
@@ -695,7 +695,7 @@ function slide(layout, kick, title, sec) {
   {
     const s = slide("CONTENT", "REPORT", "Tested on a PC before every upload", "Report");
     const st = [
-      ["73", "logic checks", "drive rules, Xbox reports, speech end, text wrap…"],
+      ["76", "logic checks", "drive rules, Xbox reports, speech start and end, text wrap…"],
       ["569", "XO game branches", "on Hard BMO never loses"],
       ["54,000", "game frames compared", "3 games × 12 runs × 1,500 frames, pixel by pixel"],
       ["230", "gateway tests", "AI server: speech, safety, tutor, voices"],
@@ -718,7 +718,7 @@ function slide(layout, kick, title, sec) {
       text(s, checks[i][2], { x: x + 0.85, y: 5.48, w: 5.2, h: 0.7, fontSize: 13, color: C.accent5 });
     }
     text(s, "All of these pass today (16 December 2026).", { x: 0.6, y: 6.5, w: 12, h: 0.35, fontSize: 14, bold: true, color: C.accent6 });
-    notes(s, "قبل ما نرفع أي نسخة على الروبوت بنختبرها على الكمبيوتر:\n- 73 اختبار للمنطق: قواعد الحركة، رسايل ذراع Xbox، نهاية الكلام، تقسيم النص...\n" +
+    notes(s, "قبل ما نرفع أي نسخة على الروبوت بنختبرها على الكمبيوتر:\n- 76 اختبار للمنطق: قواعد الحركة، رسايل ذراع Xbox، بداية ونهاية الكلام، تقسيم النص... وكمان اختبار للسماع لوحده بميكروفون وهمي.\n" +
       "- XO: جربنا كل الـ 569 طريقة لعب، والروبوت مبيخسرش في Hard.\n- 54,000 فريم من الألعاب اتقارنوا بكسل ببكسل مع رسمة كاملة للشاشة.\n- 230 اختبار للسيرفر.\n" +
       "- الكود بيتعمله compile على نفس إصدار Arduino اللي بنستخدمه من غير أي warnings من كودنا.\nكل ده ناجح النهاردة.");
   }
@@ -730,7 +730,7 @@ function slide(layout, kick, title, sec) {
       ["Reported working on the robot", C.accent1, HEX.ink, "FaCheckCircle", [
         "Wi-Fi and the AI gateway (HEALTH)", "English questions answered out loud", "The Xbox controller: menus and games", "4 in a Row and Ping Pong", "Camera: whole photos, BMO reaches it"]],
       ["Fixed in code, waiting for a robot test", C.accent2, HEX.ink, "FaClock", [
-        "Arabic voice on the speaker: SPEECHTEST AR", "Photo download to BMO (V19.8 Wi-Fi fix)", "Driving: WHEELS and SPEED, wheels lifted", "XO game", "Talk with no mute (V19.9)"]],
+        "Arabic voice on the speaker: SPEECHTEST AR", "Photo download to BMO (V19.8 Wi-Fi fix)", "Driving: WHEELS and SPEED, wheels lifted", "XO game", "Hands-free listening (V20.0)"]],
     ];
     for (let c = 0; c < 2; c++) {
       const [h, disc, fg, ic, items] = cols[c], x = 0.6 + c * 6.15;
@@ -745,7 +745,7 @@ function slide(layout, kick, title, sec) {
     }
     text(s, "Honest status: a feature counts as done only after it works on the robot itself.", { x: 0.6, y: 6.55, w: 12, h: 0.35, fontSize: 14, bold: true, color: C.accent6 });
     notes(s, "الحالة على الروبوت الحقيقي بأمانة:\nاشتغل وجربناه: الواي فاي والسيرفر، الأسئلة الإنجليزي بالصوت، ذراع Xbox في القوايم والألعاب، و4 in a Row وPing Pong، والكاميرا بتاخد صورة كاملة وBMO بيوصلها.\n" +
-      "اتصلح في الكود ومستني تجربة على الروبوت: الصوت العربي على السماعة (السيرفر نفسه شغال ومتجرب)، وصول الصورة لـ BMO (تصليح الواي فاي في V19.8)، الحركة (WHEELS وSPEED والعجل مرفوع)، لعبة XO، وTalk من غير Mute (V19.9).\n" +
+      "اتصلح في الكود ومستني تجربة على الروبوت: الصوت العربي على السماعة (السيرفر نفسه شغال ومتجرب)، وصول الصورة لـ BMO (تصليح الواي فاي في V19.8)، الحركة (WHEELS وSPEED والعجل مرفوع)، لعبة XO، والسماع لوحده من غير زرار (V20.0).\n" +
       "مبنقولش على حاجة إنها خلصت غير لما تشتغل على الروبوت نفسه.");
   }
 

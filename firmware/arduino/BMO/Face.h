@@ -11,7 +11,7 @@ static const char* const faceNames[31] = {
     "listening", "thinking", "speaking", "muted", "excited", "scared", "bored", "celebrating", "disappointed",
     "offline", "wink", "curious", "proud", "shy", "worried", "silly", "focused", "calm", "grumpy", "embarrassed",
     "friendly"};
-enum : int { F_NEUTRAL = 0, F_HAPPY = 1, F_SAD = 2, F_LISTENING = 10, F_THINKING = 11, F_SPEAKING = 12, F_OFFLINE = 19 };
+enum : int { F_NEUTRAL = 0, F_HAPPY = 1, F_SAD = 2, F_LISTENING = 10, F_THINKING = 11, F_SPEAKING = 12, F_MUTED = 13, F_OFFLINE = 19 };
 
 // The gateway's emotions (docs/PROTOCOL.md) to faces; unknown ones look happy.
 static int faceForEmotion(const String& e) {

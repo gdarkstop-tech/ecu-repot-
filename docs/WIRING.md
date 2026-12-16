@@ -104,9 +104,9 @@ Faces forward. Driving: nothing in range → keeps going; closer than 20 cm → 
 | Stop | **GPIO14** | GND |
 
 **Since V19.6 the firmware does not use GPIO4.** The Mute button on the robot is broken, so the
-firmware neither configures nor reads that pin. Since V19.9 there is no mute at all: BMO is
-always ready, and the microphone records only after Talk is pressed. The Mute wire can stay
-connected or be removed; nothing changes either way.
+firmware neither configures nor reads that pin. Since V20.0 BMO listens by itself and the
+**Talk** button mutes / unmutes it. The Mute wire can stay connected or be removed; nothing
+changes either way.
 
 No resistors needed. The motor task reads Stop directly, so it stops the wheels even if the rest
 of the program is busy.
@@ -148,7 +148,7 @@ boards copy it, but some do not: always go by the GPIO number printed next to th
 |---|---|---|
 | 1 | Screen | RESET |
 | 2 | Screen | DC / RS |
-| 4 | Mute button | not used since V19.6 (no mute since V19.9) |
+| 4 | Mute button | not used since V19.6 (Talk mutes since V20.0) |
 | 5 | Microphone | SCK |
 | 6 | Microphone | WS |
 | 7 | Microphone | SD |

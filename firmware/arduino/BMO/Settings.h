@@ -1,5 +1,6 @@
 #pragma once
-// Settings kept in flash (NVS namespace "bmo18settings", as in V18). No other NVS data is touched.
+// Settings kept in flash (NVS namespace "bmo18settings", as in V18). No other NVS data is touched;
+// keys no longer used (vad, spi, heal) are left as they are.
 #include <Preferences.h>
 
 enum Lang : int { LANG_AUTO, LANG_EN, LANG_AR };
@@ -8,7 +9,6 @@ static const int kArabicVoiceDefault = 3;  // 3 = the gateway's choice
 
 struct BmoSettings {
   int lang = LANG_AUTO, volume = 65, arVoice = kArabicVoiceDefault;
-  bool vad = true;      // stop listening when the child stops talking
   int autoReset = 60;   // full screen restart every N seconds (0 = off)
   int driveSpeed = 50;  // top wheel power in percent
 };
@@ -20,7 +20,6 @@ static void loadSettings() {
   cfg.lang = constrain(p.getInt("lang", LANG_AUTO), 0, 2);
   cfg.volume = constrain(p.getInt("volume", 65), 0, 100);
   cfg.arVoice = constrain(p.getInt("arvoice", kArabicVoiceDefault), 0, 3);
-  cfg.vad = p.getBool("vad", true);
   cfg.autoReset = constrain(p.getInt("areset", 60), 0, 600);
   cfg.driveSpeed = constrain(p.getInt("speed", 50), 20, 100);
   p.end();
@@ -32,7 +31,6 @@ static void saveSettings() {
   p.putInt("lang", cfg.lang);
   p.putInt("volume", cfg.volume);
   p.putInt("arvoice", cfg.arVoice);
-  p.putBool("vad", cfg.vad);
   p.putInt("areset", cfg.autoReset);
   p.putInt("speed", cfg.driveSpeed);
   p.end();

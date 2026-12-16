@@ -1,7 +1,7 @@
 #pragma once
 // Speaker: MAX98357A on I2S0 (BCLK 15, LRC 16, DIN 17, SD 18 = amplifier on/off), played at the
 // rate of the sound itself (the gateway's voice is 24 kHz). Microphone: INMP441 on I2S1 (SCK 5,
-// WS 6, SD 7, L/R to GND). They never run at the same time.
+// WS 6, SD 7, L/R to GND). They never run at the same time: a sound stops hands-free listening.
 #include "BmoLogic.h"
 
 static const int AMP_SD = 18;
@@ -17,6 +17,8 @@ static int16_t* replyPCM = nullptr;  // PSRAM, owned here while an answer plays
 static int16_t* micPCM = nullptr;    // PSRAM
 static size_t micCount = 0, audioCursor = 0, leadFrames = 0, bodyFrames = 0, tailFrames = 0;
 static uint32_t audioLastProgress = 0;
+
+static void micYield();  // below: ends hands-free waiting so a sound can play
 
 static void freeReply() {
   if (replyPCM) heap_caps_free(replyPCM);
@@ -56,6 +58,7 @@ static void stopAudio() {
 }
 
 static bool startSound(Sound what, uint32_t rate, size_t frames) {
+  micYield();
   if (!audioReady || audioActive || micActive || !frames) return false;
   digitalWrite(AMP_SD, LOW);
   i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(rate);
@@ -131,9 +134,14 @@ static bool updateAudio() {  // true when a sound just finished
 }
 
 // ---------------------------------------------------------------- microphone
-enum class MicEnd : uint8_t { Running, Full, Silence, NoSpeech, Early, Failed };
+// Hands-free: micStandby = waiting for speech (the screen may draw meanwhile; only the last 0.4 s
+// is kept, so the first word is not cut). Once speech starts it records like before, until
+// 1.2 s of quiet. micHandsFree = this recording came from hands-free listening.
+enum class MicEnd : uint8_t { Running, Full, Silence, NoSpeech, Failed };
 static MicEnd micEnd = MicEnd::Running;
-static bool micStopEarly = false, micUseVad = true, micQuietNoted = false;  // micStopEarly: Talk again
+static bool micUseVad = true, micQuietNoted = false, micStandby = false, micHandsFree = false;
+static const size_t MIC_PREROLL = MIC_RATE * 2 / 5;
+static const int HANDS_FREE_START = 6;  // 120 ms of clear sound, so a click is not speech
 static size_t micLimit = MIC_MAX_SAMPLES, micCalibrate = 0;
 static bmo::SpeechEnd vad;
 static uint32_t micStarted = 0, micLastProgress = 0, micLastLog = 0;
@@ -166,26 +174,36 @@ static bool initMic() {
   return false;
 }
 
+static bool micRecording() { return micActive && !micStandby; }  // no drawing while true
+
 static void stopMic(MicEnd why) {
   if (micActive && i2s_channel_disable(micRX) != ESP_OK) micReady = false;
-  micActive = false;
+  micActive = micStandby = false;
   micEnd = why;
 }
 
-static bool startMic(bool useVad, size_t limit = MIC_MAX_SAMPLES) {
+static void micYield() {  // ends hands-free waiting (not a recording in progress)
+  if (!micActive || !micStandby) return;
+  stopMic(MicEnd::Failed);
+  micHandsFree = false;
+}
+
+static bool startMic(bool useVad, size_t limit = MIC_MAX_SAMPLES, bool handsFree = false) {
   if (!micReady || micActive || audioActive) return false;
   digitalWrite(AMP_SD, LOW);
   micCount = blockSum = blockN = micPeak = 0;
   micCalibrate = MIC_RATE / 5;  // first 200 ms: measure the room, not recorded
   vad = bmo::SpeechEnd();
-  micUseVad = useVad;
+  if (handsFree) vad.startRun = HANDS_FREE_START;
+  micUseVad = useVad || handsFree;
+  micStandby = micHandsFree = handsFree;
   micLimit = limit < MIC_MAX_SAMPLES ? limit : MIC_MAX_SAMPLES;
-  micStopEarly = micQuietNoted = false;
+  micQuietNoted = false;
   micEnd = MicEnd::Running;
-  if (i2s_channel_enable(micRX) != ESP_OK) return false;
+  if (i2s_channel_enable(micRX) != ESP_OK) return (void)(micStandby = micHandsFree = false), false;
   micStarted = micLastProgress = micLastLog = millis();
   micActive = true;
-  Serial.println("LISTENING (speaker and motors off)");
+  Serial.println(handsFree ? "HANDS-FREE: waiting for you to talk" : "LISTENING (speaker and motors off)");
   return true;
 }
 
@@ -193,7 +211,7 @@ static bool updateMic() {  // true when the recording just ended (micEnd says wh
   if (!micActive) return false;
   static int32_t frames[480 * 2];
   size_t got = 0;
-  esp_err_t err = i2s_channel_read(micRX, frames, sizeof(frames), &got, 20);
+  esp_err_t err = i2s_channel_read(micRX, frames, sizeof(frames), &got, micStandby ? 0 : 20);
   if ((err != ESP_OK && err != ESP_ERR_TIMEOUT) || got % 8 || got > sizeof(frames)) {
     stopMic(MicEnd::Failed);
     Serial.printf("MIC READ ERROR: %d\n", (int)err);
@@ -217,13 +235,35 @@ static bool updateMic() {  // true when the recording just ended (micEnd says wh
     if (micCount < micLimit) micPCM[micCount++] = (int16_t)v;
     if (a > micPeak) micPeak = a;
   }
+  if (micStandby) {
+    if (vad.speechSeen) {
+      micStandby = false;
+      micStarted = millis();
+      Serial.println("HEARD YOU: recording until you stop talking");
+    } else {
+      if (micCount > 2 * MIC_PREROLL) {  // keep only the last 0.4 s
+        memmove(micPCM, micPCM + micCount - MIC_PREROLL, MIC_PREROLL * sizeof(int16_t));
+        micCount = MIC_PREROLL;
+      }
+      if (vr == bmo::SpeechEnd::NoSpeech) {  // 4 s of quiet: measure the room again
+        vad = bmo::SpeechEnd();
+        vad.startRun = HANDS_FREE_START;
+        micStarted = millis();
+      }
+      if (millis() - micLastProgress > 500) {
+        stopMic(MicEnd::Failed);
+        micHandsFree = false;
+        Serial.println("MIC TIMEOUT");
+      }
+      return false;
+    }
+  }
   if (millis() - micLastLog >= 500) {
     Serial.printf("MIC peak=%ld floor=%d speech=%d samples=%u\n", (long)micPeak, vad.floorLevel, vad.speechSeen, (unsigned)micCount);
     micPeak = 0;
     micLastLog = millis();
   }
   if (micCount >= micLimit) stopMic(MicEnd::Full);
-  else if (micStopEarly) stopMic(MicEnd::Early);
   else if (micUseVad && vr == bmo::SpeechEnd::Ended) stopMic(MicEnd::Silence);
   else if (micUseVad && vr == bmo::SpeechEnd::NoSpeech && !micQuietNoted) {  // levels may just be low
     micQuietNoted = true;
@@ -233,7 +273,7 @@ static bool updateMic() {  // true when the recording just ended (micEnd says wh
     Serial.println("MIC TIMEOUT");
   }
   if (micActive) return false;
-  static const char* const why[] = {"", "time limit", "you stopped talking", "no speech heard", "Talk pressed", "failed"};
+  static const char* const why[] = {"", "time limit", "you stopped talking", "no speech heard", "failed"};
   Serial.printf("RECORDED %.1f s (%s)\n", micCount / (float)MIC_RATE, why[(int)micEnd]);
   return true;
 }
