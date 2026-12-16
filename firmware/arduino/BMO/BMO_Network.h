@@ -1,9 +1,8 @@
 #pragma once
-// Wi-Fi, the AI gateway (docs/PROTOCOL.md section 2) and the ESP32-CAM.
-// All network work runs in one background task ("BMO-net", core 0); the main loop only starts
-// a job and later receives its result, so the screen and buttons keep working meanwhile.
-// The device token is the robot's own revocable gateway token (never an AI provider key); it is
-// sent only to BMO_GATEWAY over verified HTTPS. TLS verification is never turned off.
+// Wi-Fi, the AI gateway (docs/PROTOCOL.md) and the ESP32-CAM. All network work runs in one
+// background task ("BMO-net", core 0): the loop starts a job and later receives its result.
+// The device token (the robot's own revocable gateway token, never an AI key) is sent only to
+// BMO_GATEWAY over verified HTTPS. TLS verification is never turned off.
 #include <ArduinoJson.h>
 #include <atomic>
 #include "BmoLogic.h"
@@ -12,28 +11,21 @@ enum class NetJob : uint8_t { VoiceTurn, TextTurn, Photo, SpeechTest, Health };
 
 struct NetRequest {
   NetJob job = NetJob::TextTurn;
-  String text;          // TextTurn: the question; SpeechTest: "en" or "ar"
-  size_t samples = 0;   // VoiceTurn: micPCM samples (16 kHz mono)
-  String lang = "auto";
-  String voice;
-  String context;       // conversation token from the last reply
+  String text;         // TextTurn: the question; SpeechTest: "en" or "ar"
+  size_t samples = 0;  // VoiceTurn: micPCM samples (16 kHz mono)
+  String lang = "auto", voice, context;
 };
 
 struct NetResult {
   NetJob job = NetJob::TextTurn;
-  int status = 0, audioStatus = 0;
-  String error;                 // short, for the screen and Serial
-  bool ignore = false, rateLimited = false;
-  String lang, text, emotion, transcript, display;
-  bool displayRtl = false;
+  String error;  // short, for the screen and Serial
+  bool ignore = false, rateLimited = false, displayRtl = false, photo = false;
+  String lang, text, emotion, transcript, display, context;
   bmo::CtxAction ctx = bmo::CtxAction::Keep;
-  String context;
-  int16_t* pcm = nullptr;       // PSRAM; the receiver takes it or frees it
-  size_t samples = 0;
+  int16_t* pcm = nullptr;  // PSRAM; the receiver takes it or frees it
+  size_t samples = 0, jpegLen = 0;
   uint32_t rate = 0;
-  bool photo = false;
-  uint8_t* jpeg = nullptr;      // PSRAM
-  size_t jpegLen = 0;
+  uint8_t* jpeg = nullptr;  // PSRAM
 };
 
 static QueueHandle_t netResults = nullptr;
@@ -69,11 +61,8 @@ class BoundedSink : public Stream {
   uint8_t* take() {  // hand the buffer over, shrunk to what was used
     uint8_t* p = bytes;
     bytes = nullptr;
-    if (p && used) {
-      uint8_t* q = (uint8_t*)heap_caps_realloc(p, used, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      if (q) p = q;
-    }
-    return p;
+    uint8_t* q = p && used ? (uint8_t*)heap_caps_realloc(p, used, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+    return q ? q : p;
   }
   int available() override { return 0; }
   int read() override { return -1; }
@@ -85,10 +74,7 @@ class BoundedSink : public Stream {
 static bool wifiWasUp = false;
 
 static void wifiStart() {
-  if (!BMO_WIFI_SSID[0]) {
-    Serial.println("WIFI: LocalConfig.h has no SSID (copy your filled LocalConfig.h into this folder)");
-    return;
-  }
+  if (!BMO_WIFI_SSID[0]) return (void)Serial.println("WIFI: LocalConfig.h has no SSID");
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -96,8 +82,7 @@ static void wifiStart() {
   Serial.println("WIFI: connecting...");
 }
 
-// Call from the loop: reports connect/disconnect and starts the clock (TLS needs the date).
-static void wifiWatch() {
+static void wifiWatch() {  // reports connect/disconnect and starts the clock (TLS needs the date)
   bool up = WiFi.status() == WL_CONNECTED;
   if (up && !wifiWasUp) {
     Serial.printf("WIFI CONNECTED | IP %s | RSSI %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
@@ -109,10 +94,9 @@ static void wifiWatch() {
 }
 
 // ---------------------------------------------------------------- gateway helpers
-static String gatewayBase() {
-  String base = BMO_GATEWAY;
-  while (base.endsWith("/")) base.remove(base.length() - 1);
-  return base;
+static String trimSlash(String s) {
+  while (s.endsWith("/")) s.remove(s.length() - 1);
+  return s;
 }
 
 static bool beginGateway(HTTPClient& h, WiFiClientSecure& tls, const String& path, uint32_t timeoutMs) {
@@ -122,23 +106,18 @@ static bool beginGateway(HTTPClient& h, WiFiClientSecure& tls, const String& pat
   h.setTimeout(timeoutMs);
   h.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   h.setReuse(false);
-  if (!h.begin(tls, gatewayBase() + path)) return false;
+  if (!h.begin(tls, trimSlash(BMO_GATEWAY) + path)) return false;
   h.addHeader("Authorization", String("Bearer ") + BMO_DEVICE_TOKEN);
   h.addHeader("X-Robot-Fw", BMO_VERSION);
   return true;
 }
 
-// The gateway's {"error": "<code>"} body, if it is small.
-static String errorCode(HTTPClient& h) {
-  int n = h.getSize();
-  if (n <= 0 || n > 512) return "";
-  JsonDocument d;
-  if (deserializeJson(d, h.getString())) return "";
-  return String((const char*)(d["error"] | ""));
-}
-
-static String httpProblem(int status, const String& code) {
-  String c = code.length() ? " (" + code + ")" : "";
+static String httpProblem(int status, HTTPClient* h = nullptr) {  // h: read the {"error": code} body
+  String c;
+  if (h && h->getSize() > 0 && h->getSize() <= 512) {
+    JsonDocument d;
+    if (!deserializeJson(d, h->getString()) && d["error"].is<const char*>()) c = " (" + String((const char*)d["error"]) + ")";
+  }
   if (status == 401 || status == 403) return "Token rejected: check BMO_DEVICE_TOKEN" + c;
   if (status == 415 || status == 400) return "Gateway refused the request" + c;
   if (status == 413) return "Recording too long" + c;
@@ -151,48 +130,55 @@ static String httpProblem(int status, const String& code) {
 static bool gatewayReady(NetResult& r) {
   if (WiFi.status() != WL_CONNECTED) r.error = "Wi-Fi offline";
   else if (!BMO_DEVICE_TOKEN[0]) r.error = "No device token in LocalConfig.h";
-  else if (!gatewayBase().startsWith("https://")) r.error = "BMO_GATEWAY must start with https://";
+  else if (!trimSlash(BMO_GATEWAY).startsWith("https://")) r.error = "BMO_GATEWAY must start with https://";
   else if (time(nullptr) < 1700000000) r.error = "Clock not set yet (NTP): try again in a moment";
   else return true;
   return false;
 }
 
+// POST a JSON body; on HTTP 200 the reply is read into `out`, else r.error is set.
+static bool postJson(const char* path, JsonDocument& body, BoundedSink& out, NetResult& r, uint32_t timeoutMs = 30000) {
+  WiFiClientSecure tls;
+  HTTPClient h;
+  if (!beginGateway(h, tls, path, timeoutMs)) return (r.error = "Gateway request failed to start"), false;
+  String s;
+  serializeJson(body, s);
+  h.addHeader("Content-Type", "application/json");
+  int status = h.POST(s);
+  if (status != 200) {
+    r.error = httpProblem(status, &h);
+    r.rateLimited = status == 429;
+    h.end();
+    return false;
+  }
+  h.writeToStream(&out);
+  h.end();
+  return !out.overflow && out.used;
+}
+
 // ---------------------------------------------------------------- camera (LAN only, HTTP)
-static bool cameraConfigured() {
-  return !strncmp(BMO_CAMERA_URL, "http://", 7) && strlen(BMO_CAMERA_PASSWORD) >= 12;
+static bool cameraConfigured() { return !strncmp(BMO_CAMERA_URL, "http://", 7) && strlen(BMO_CAMERA_PASSWORD) >= 12; }
+
+static int cameraCall(HTTPClient& h, WiFiClient& c, const char* path, bool post) {
+  h.setConnectTimeout(3000);
+  h.setTimeout(8000);
+  if (!h.begin(c, trimSlash(BMO_CAMERA_URL) + path)) return -1000;
+  h.addHeader("X-BMO-Camera-Key", BMO_CAMERA_PASSWORD);
+  return post ? h.POST("") : h.GET();
 }
 
-static String cameraBase() {
-  String url = BMO_CAMERA_URL;
-  while (url.endsWith("/")) url.remove(url.length() - 1);
-  return url;
-}
-
-// POST /snapshot (camera stores one JPEG in its RAM), then GET /photo to show it on BMO.
+// POST /snapshot (the camera keeps one JPEG in RAM), then GET /photo to show it on BMO.
 static void capturePhoto(NetResult& r) {
-  if (!cameraConfigured()) {
-    r.error = "Camera not set: BMO_CAMERA_URL / BMO_CAMERA_PASSWORD";
-    return;
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    r.error = "Wi-Fi offline";
-    return;
-  }
+  if (!cameraConfigured()) return (void)(r.error = "Camera not set: BMO_CAMERA_URL / BMO_CAMERA_PASSWORD");
+  if (WiFi.status() != WL_CONNECTED) return (void)(r.error = "Wi-Fi offline");
   {
     WiFiClient c;
     HTTPClient h;
-    h.setConnectTimeout(3000);
-    h.setTimeout(8000);
-    if (!h.begin(c, cameraBase() + "/snapshot")) {
-      r.error = "Camera URL invalid";
-      return;
-    }
-    h.addHeader("X-BMO-Camera-Key", BMO_CAMERA_PASSWORD);
-    int s = h.POST("");
+    int s = cameraCall(h, c, "/snapshot", true);
     h.end();
     Serial.printf("CAMERA snapshot HTTP %d\n", s);
     if (s != 200) {
-      r.error = s == 401 ? "Camera password does not match" : s < 0 ? "Camera not reachable" : "Camera HTTP " + String(s);
+      r.error = s == -1000 ? "Camera URL invalid" : s == 401 ? "Camera password does not match" : s < 0 ? "Camera not reachable" : "Camera HTTP " + String(s);
       return;
     }
   }
@@ -200,16 +186,7 @@ static void capturePhoto(NetResult& r) {
   if (netCancelled) return;
   WiFiClient c;
   HTTPClient h;
-  h.setConnectTimeout(3000);
-  h.setTimeout(8000);
-  if (!h.begin(c, cameraBase() + "/photo")) return;
-  h.addHeader("X-BMO-Camera-Key", BMO_CAMERA_PASSWORD);
-  int s = h.GET();
-  if (s == 404) Serial.println("CAMERA: no /photo endpoint - upload the V19 camera sketch to see photos on BMO");
-  if (s != 200) {
-    h.end();
-    return;
-  }
+  if (cameraCall(h, c, "/photo", false) != 200) return h.end();
   BoundedSink jpg(300 * 1024);
   int got = h.writeToStream(&jpg);
   h.end();
@@ -219,97 +196,41 @@ static void capturePhoto(NetResult& r) {
   }
 }
 
-// ---------------------------------------------------------------- reply audio
-static void fetchAudio(const String& path, const String& format, uint32_t jsonRate, NetResult& r) {
+// ---------------------------------------------------------------- one conversation turn
+// The reply's voice: GET audio/L16 (24 kHz mono) from the gateway.
+static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
   WiFiClientSecure tls;
   HTTPClient a;
-  if (!beginGateway(a, tls, path, 20000)) {
-    r.error = "Voice request failed to start";
-    return;
-  }
+  if (!beginGateway(a, tls, path, 20000)) return (void)(r.error = "Voice request failed to start");
   const char* keys[] = {"Content-Type"};
   a.collectHeaders(keys, 1);
   int s = a.GET();
-  r.audioStatus = s;
   String ct = a.header("Content-Type");
   Serial.printf("AI audio HTTP %d, %s\n", s, ct.c_str());
   if (s != 200) {
-    String code = errorCode(a);
-    a.end();
-    r.error = s == 429 ? "Voice quota used up for today: answer shown as text"
-                       : "Voice failed: " + httpProblem(s, code);
-    return;
+    r.error = s == 429 ? "Voice quota used up for today: answer shown as text" : "Voice failed: " + httpProblem(s, &a);
+    return a.end();
   }
-  uint32_t rate = jsonRate ? jsonRate : 24000;
-  int l16 = bmo::parseL16(ct.c_str(), &rate);
-  bool wav = ct.indexOf("wav") >= 0;
-  if (l16 < 0 || (l16 == 0 && !wav && format != "pcm_s16le")) {
-    a.end();
+  if (bmo::parseL16(ct.c_str(), &rate) != 1) {
     r.error = "Voice format not supported: " + ct;
-    return;
+    return a.end();
   }
   BoundedSink audio(3 * 1024 * 1024);  // ~60 s at 24 kHz
   int got = a.writeToStream(&audio);
   a.end();
   if (netCancelled) return;
-  if (got < 0 || audio.overflow || audio.used < 2) {
-    r.error = audio.overflow ? "Voice answer too long" : "Voice download failed";
-    return;
-  }
-  uint8_t* data = audio.bytes;
-  size_t len = audio.used;
-  uint16_t channels = 1;
-  if (len >= 44 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WAVE", 4)) {  // WAV: find fmt + data
-    bool fmtOk = false;
-    size_t pos = 12, dataAt = 0, dataLen = 0;
-    while (pos + 8 <= len) {
-      uint32_t n = data[pos + 4] | (data[pos + 5] << 8) | (data[pos + 6] << 16) | ((uint32_t)data[pos + 7] << 24);
-      if (n > len - pos - 8) n = len - pos - 8;
-      if (!memcmp(data + pos, "fmt ", 4) && n >= 16) {
-        uint16_t fmt = data[pos + 8] | (data[pos + 9] << 8), bits = data[pos + 22] | (data[pos + 23] << 8);
-        channels = data[pos + 10] | (data[pos + 11] << 8);
-        rate = data[pos + 12] | (data[pos + 13] << 8) | (data[pos + 14] << 16) | ((uint32_t)data[pos + 15] << 24);
-        fmtOk = fmt == 1 && bits == 16 && (channels == 1 || channels == 2);
-      } else if (!memcmp(data + pos, "data", 4)) {
-        dataAt = pos + 8;
-        dataLen = n;
-        break;
-      }
-      pos += 8 + n + (n & 1);
-    }
-    if (!fmtOk || !dataAt) {
-      r.error = "Voice WAV not supported";
-      return;
-    }
-    memmove(data, data + dataAt, dataLen);
-    len = dataLen;
-  }
-  if (rate < 8000 || rate > 48000) {
-    r.error = "Voice sample rate not supported";
-    return;
-  }
-  size_t samples = len / 2;
-  if (channels == 2) {  // mix to mono in place
-    int16_t* s16 = (int16_t*)data;
-    samples /= 2;
-    for (size_t i = 0; i < samples; i++) s16[i] = (int16_t)(((int32_t)s16[2 * i] + s16[2 * i + 1]) / 2);
-  }
-  audio.used = samples * 2;
+  if (got < 0 || audio.overflow || audio.used < 2) return (void)(r.error = audio.overflow ? "Voice answer too long" : "Voice download failed");
   r.rate = rate;
-  r.samples = samples;
+  r.samples = audio.used / 2;
   r.pcm = (int16_t*)audio.take();
 }
 
-// ---------------------------------------------------------------- one conversation turn
 static void runTurn(const NetRequest& q, NetResult& r) {
   if (!gatewayReady(r)) return;
   bool text = q.job == NetJob::TextTurn;
   WiFiClientSecure tls;
   HTTPClient h;
-  if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) {
-    r.error = "Gateway request failed to start";
-    return;
-  }
+  if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) return (void)(r.error = "Gateway request failed to start");
   h.addHeader("X-Robot-Lang", q.lang);
   if (q.voice.length()) h.addHeader("X-Robot-Voice", q.voice);
   if (q.context.length()) h.addHeader("X-Robot-Context", q.context);
@@ -326,28 +247,18 @@ static void runTurn(const NetRequest& q, NetResult& r) {
     h.addHeader("Content-Type", "audio/L16;rate=16000;channels=1");
     status = h.POST((uint8_t*)micPCM, q.samples * 2);
   }
-  r.status = status;
   Serial.printf("AI turn HTTP %d\n", status);
   if (status != 200) {
-    String code = errorCode(h);
-    h.end();
-    r.error = httpProblem(status, code);
+    r.error = httpProblem(status, &h);
     r.rateLimited = status == 429;
-    return;
+    return h.end();
   }
   BoundedSink json(48 * 1024);
   int got = h.writeToStream(&json);
   h.end();
   if (netCancelled) return;
-  if (got < 0 || json.overflow || !json.used) {
-    r.error = "AI reply could not be read";
-    return;
-  }
   JsonDocument doc;
-  if (deserializeJson(doc, json.bytes, json.used)) {
-    r.error = "AI reply was not valid JSON";
-    return;
-  }
+  if (got < 0 || json.overflow || !json.used || deserializeJson(doc, json.bytes, json.used)) return (void)(r.error = "AI reply could not be read");
   r.ignore = doc["ignore"] | false;
   r.lang = (const char*)(doc["lang"] | "");
   r.text = (const char*)(doc["reply_text"] | "");
@@ -355,9 +266,8 @@ static void runTurn(const NetRequest& q, NetResult& r) {
   r.transcript = text ? q.text : String((const char*)(doc["transcript"] | ""));
   r.display = (const char*)(doc["display"]["long_text"] | "");
   r.displayRtl = doc["display"]["long_rtl"] | false;
-  bool hasCtx = doc["ctx"].is<const char*>();
   const char* ctx = doc["ctx"] | "";
-  r.ctx = bmo::ctxAction(hasCtx, ctx);
+  r.ctx = bmo::ctxAction(doc["ctx"].is<const char*>(), ctx);
   if (r.ctx == bmo::CtxAction::Replace) r.context = ctx;
   if (r.ignore || netCancelled) return;
   // Only an exact phrase of what the child said takes a photo, never the AI's own answer.
@@ -370,81 +280,51 @@ static void runTurn(const NetRequest& q, NetResult& r) {
   if (!path.length()) {  // text-only answer: the gateway puts the reason in "warnings"
     String why = (const char*)(doc["warnings"][0] | "");
     r.error = "the gateway sent no voice" + (why.length() ? " (" + why + ")" : String(""));
-    return;
-  }
-  if (!bmo::safeAudioPath(path.c_str())) {
+  } else if (!bmo::safeAudioPath(path.c_str())) {
     r.error = "Voice path refused";
-    return;
+  } else {
+    fetchAudio(path, doc["audio"]["sample_rate"] | 24000, r);
   }
-  fetchAudio(path, (const char*)(doc["audio"]["format"] | ""), doc["audio"]["sample_rate"] | 0, r);
 }
 
-// ---------------------------------------------------------------- diagnostics through the gateway
-// POST /v1/diag/speech: which voice speaks this language, or the provider's error code and hint.
+// ---------------------------------------------------------------- checks through the gateway
+// /v1/diag/speech: which voice speaks the language, and its test sentence as base64 audio,
+// which is played on BMO's speaker (one command checks gateway, download and speaker).
 static void runSpeechTest(const NetRequest& q, NetResult& r) {
   if (!gatewayReady(r)) return;
-  WiFiClientSecure tls;
-  HTTPClient h;
-  if (!beginGateway(h, tls, "/v1/diag/speech", 30000)) {
-    r.error = "Gateway request failed to start";
-    return;
-  }
-  JsonDocument d;
-  d["lang"] = q.text;
-  d["audio"] = true;  // the test sentence as audio too, played on BMO's speaker
-  if (q.voice.length()) d["voice"] = q.voice;
-  String body;
-  serializeJson(d, body);
-  h.addHeader("Content-Type", "application/json");
-  int s = h.POST(body);
-  r.status = s;
-  if (s != 200) {
-    String code = errorCode(h);
-    h.end();
-    r.error = "Speech test: " + httpProblem(s, code);
-    return;
-  }
+  JsonDocument req, filter, doc;
+  req["lang"] = q.text;
+  req["audio"] = true;
+  if (q.voice.length()) req["voice"] = q.voice;
   BoundedSink json(1024 * 1024);  // ~185 KB with the audio
-  h.writeToStream(&json);
-  h.end();
-  JsonDocument filter, doc;  // everything but the audio data, which is read from the raw reply below
-  filter["speaks"] = true;
+  if (!postJson("/v1/diag/speech", req, json, r)) return (void)(r.error = "Speech test: " + (r.error.length() ? r.error : "no reply"));
+  filter["speaks"] = true;  // everything but the audio data, which is read from the raw reply below
   filter["voices"] = true;
   filter["audio"]["sample_rate"] = true;
-  if (json.overflow || deserializeJson(doc, json.bytes, json.used, DeserializationOption::Filter(filter))) {
-    r.error = "Speech test reply unreadable";
-    return;
-  }
+  if (deserializeJson(doc, json.bytes, json.used, DeserializationOption::Filter(filter))) return (void)(r.error = "Speech test reply unreadable");
   bool speaks = doc["speaks"] | false;
-  Serial.printf("SPEECH TEST %s: %s\n", q.text.c_str(), speaks ? "the gateway can speak it" : "NO voice works");
   String first;
   for (JsonObject v : doc["voices"].as<JsonArray>()) {
+    String model = (const char*)(v["model"] | "?"), err = (const char*)(v["error"] | "");
     bool ok = v["ok"] | false;
-    String model = (const char*)(v["model"] | "?");
-    String err = (const char*)(v["error"] | "");
-    String hint = (const char*)(v["hint"] | "");
-    Serial.printf("  voice %d %s %s: %s %s\n", (int)(v["order"] | 0), (const char*)(v["provider"] | "?"), model.c_str(),
-                  ok ? "OK" : err.c_str(), hint.c_str());
+    Serial.printf("  voice %s %s: %s %s\n", (const char*)(v["provider"] | "?"), model.c_str(), ok ? "OK" : err.c_str(), (const char*)(v["hint"] | ""));
     if (!first.length()) first = ok ? model : err;
   }
   r.text = String(q.text == "ar" ? "Arabic" : "English") + (speaks ? " voice OK: " : " voice FAILED: ") + first;
-  // The test sentence ("audio": {"data": "<base64 PCM>"}): decoded for the speaker, so one
-  // command checks the gateway, the download and BMO's speaker together.
   uint32_t rate = doc["audio"]["sample_rate"] | 0;
-  static const char kKey[] = "\"data\":\"";
   const char* raw = (const char*)json.bytes;
-  size_t keyLen = sizeof(kKey) - 1, at = 0;
-  while (at + keyLen <= json.used && memcmp(raw + at, kKey, keyLen)) at++;
-  if (!speaks || !rate || at + keyLen > json.used) return;
-  size_t start = at + keyLen, end = start;
+  static const char kKey[] = "\"data\":\"";
+  size_t at = 0, k = sizeof(kKey) - 1;
+  while (at + k <= json.used && memcmp(raw + at, kKey, k)) at++;
+  if (!speaks || !rate || at + k > json.used) return;
+  size_t start = at + k, end = start;
   while (end < json.used && raw[end] != '"') end++;
   size_t cap = (end - start) / 4 * 3 + 3;
   uint8_t* pcm = (uint8_t*)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   long n = pcm ? bmo::base64Decode(raw + start, end - start, pcm, cap) : -1;
   if (n < 2) {
     if (pcm) heap_caps_free(pcm);
-    Serial.println("SPEECH TEST: the audio could not be read");
-    return;
+    return (void)Serial.println("SPEECH TEST: the audio could not be read");
   }
   r.pcm = (int16_t*)pcm;
   r.samples = (size_t)n / 2;
@@ -452,29 +332,16 @@ static void runSpeechTest(const NetRequest& q, NetResult& r) {
 }
 
 static void runHealth(NetResult& r) {
-  if (WiFi.status() != WL_CONNECTED) {
-    r.error = "Wi-Fi offline";
-    return;
-  }
-  if (time(nullptr) < 1700000000) {
-    r.error = "Clock not set yet (NTP): try again in a moment";
-    return;
-  }
+  if (WiFi.status() != WL_CONNECTED) return (void)(r.error = "Wi-Fi offline");
+  if (time(nullptr) < 1700000000) return (void)(r.error = "Clock not set yet (NTP): try again in a moment");
   WiFiClientSecure tls;
   HTTPClient h;
-  if (!beginGateway(h, tls, "/healthz", 10000)) {
-    r.error = "Gateway URL invalid";
-    return;
-  }
+  if (!beginGateway(h, tls, "/healthz", 10000)) return (void)(r.error = "Gateway URL invalid");
   int s = h.GET();
-  r.status = s;
   String body = (s > 0 && h.getSize() < 4096) ? h.getString() : "";
   h.end();
   Serial.printf("GATEWAY HTTP %d %s\n", s, body.c_str());
-  if (s < 0) {
-    r.error = httpProblem(s, "");
-    return;
-  }
+  if (s < 0) return (void)(r.error = httpProblem(s));
   JsonDocument d;
   bool ok = s == 200 && !deserializeJson(d, body) && (d["ok"] | false);
   r.text = ok ? "Gateway OK, version " + String((const char*)(d["version"] | "?")) : "Gateway problem, HTTP " + String(s);
@@ -485,13 +352,10 @@ static void netWorker(void* arg) {
   NetRequest* q = (NetRequest*)arg;
   NetResult* r = new NetResult;
   r->job = q->job;
-  switch (q->job) {
-    case NetJob::VoiceTurn:
-    case NetJob::TextTurn: runTurn(*q, *r); break;
-    case NetJob::Photo: capturePhoto(*r); break;
-    case NetJob::SpeechTest: runSpeechTest(*q, *r); break;
-    case NetJob::Health: runHealth(*r); break;
-  }
+  if (q->job == NetJob::VoiceTurn || q->job == NetJob::TextTurn) runTurn(*q, *r);
+  else if (q->job == NetJob::Photo) capturePhoto(*r);
+  else if (q->job == NetJob::SpeechTest) runSpeechTest(*q, *r);
+  else runHealth(*r);
   delete q;
   if (xQueueSend(netResults, &r, 0) != pdTRUE) {
     freeResult(r);
@@ -503,16 +367,13 @@ static void netWorker(void* arg) {
 // Takes ownership of q. False if busy, cooling down after a 429, or the task cannot start.
 static bool startNet(NetRequest* q) {
   bool turn = q->job == NetJob::VoiceTurn || q->job == NetJob::TextTurn;
-  if (netBusy || !netResults || (turn && (int32_t)(millis() - netCooldownUntil) < 0)) {
-    delete q;
-    return false;
+  bool ok = !netBusy && netResults && !(turn && (int32_t)(millis() - netCooldownUntil) < 0);
+  if (ok) {
+    netCancelled = false;
+    netBusy = true;
+    ok = xTaskCreatePinnedToCore(netWorker, "BMO-net", 16384, q, 1, nullptr, 0) == pdPASS;
+    if (!ok) netBusy = false;
   }
-  netCancelled = false;
-  netBusy = true;
-  if (xTaskCreatePinnedToCore(netWorker, "BMO-net", 16384, q, 1, nullptr, 0) != pdPASS) {
-    netBusy = false;
-    delete q;
-    return false;
-  }
-  return true;
+  if (!ok) delete q;
+  return ok;
 }

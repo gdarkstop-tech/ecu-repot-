@@ -1,6 +1,5 @@
 #pragma once
-// Pure logic with no Arduino or hardware calls, so it is unit-tested on a PC
-// (firmware/arduino/tests/logic_test.cpp). Everything here follows docs/PROTOCOL.md.
+// Pure logic, no Arduino calls: unit-tested on a PC (tests/logic_test.cpp). Follows docs/PROTOCOL.md.
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -9,8 +8,7 @@
 namespace bmo {
 
 // ---------------------------------------------------------------- conversation token (ctx)
-// Reply carries "ctx": present -> replace; present but empty/invalid (> 3000 chars or not
-// base64url) -> clear; absent -> keep the one we have.
+// "ctx" present -> replace; present but empty/invalid (> 3000 chars, not base64url) -> clear; absent -> keep.
 enum class CtxAction { Keep, Replace, Clear };
 
 inline bool isBase64UrlChar(char c) {
@@ -28,8 +26,7 @@ inline CtxAction ctxAction(bool present, const char* value) {
 }
 
 // ---------------------------------------------------------------- audio
-// "audio/L16;rate=24000;channels=1" -> 1 and *rate; other types -> 0; L16 that the robot
-// cannot play (stereo, odd rate) -> -1.
+// "audio/L16;rate=24000;channels=1" -> 1 and *rate; other types -> 0; stereo or odd rate -> -1.
 inline int parseL16(const char* contentType, uint32_t* rate) {
   if (!contentType) return 0;
   const char* p = contentType;
@@ -68,8 +65,8 @@ inline bool safeAudioPath(const char* p) {
 }
 
 // ---------------------------------------------------------------- photo by voice
-// Only these exact phrases of the speech-to-text transcript (never the AI's answer) take a
-// photo. Case, spaces and final punctuation (. ! ? ، ؟) are ignored.
+// Only these exact phrases of the transcript (never the AI's answer) take a photo.
+// Case, spaces and final punctuation (. ! ? ، ؟) are ignored.
 inline bool isCameraCommand(const char* transcript) {
   if (!transcript) return false;
   char buf[96];
@@ -111,9 +108,8 @@ inline bool isCameraCommand(const char* transcript) {
 }
 
 // ---------------------------------------------------------------- front distance (VL53L0X)
-// status = the sensor's RangeStatus (255 = I2C/driver error); mm = Adafruit readRangeResult()
-// (0xFFFF when status is 4). Nothing within range ("phase fail", status 4) = CLEAR: the robot
-// keeps driving. Too close, or a weak reading that is near, = BLOCKED. A broken sensor = INVALID.
+// status = RangeStatus (255 = I2C error). Nothing in range (status 4) = CLEAR, keep driving;
+// too close, or a weak reading that is near = BLOCKED; a broken sensor = INVALID.
 enum class RangeVerdict { Clear, Blocked, Invalid };
 
 inline RangeVerdict classifyRange(uint8_t status, uint16_t mm, bool wasBlocked, uint16_t stopMM = 200,
@@ -133,7 +129,7 @@ inline RangeVerdict classifyRange(uint8_t status, uint16_t mm, bool wasBlocked, 
 }
 
 // ---------------------------------------------------------------- driving
-// Left stick: Y forward/back, X steering. Dead zone, then at most 125/255 duty (~49 %).
+// Left stick: Y forward/back, X steering. Dead zone, then -125..125 (scaled by SPEED later).
 inline int axisDuty(int a) {
   if (a > -6500 && a < 6500) return 0;
   long v = (long)a * 125 / 32768;
@@ -145,8 +141,7 @@ struct DriveMix {
   bool forwardBlocked;  // the request was refused because something is close in front
 };
 
-// frontBlocked: the front distance sensor has a VALID reading that is too close. Then only
-// pure reverse (both wheels backwards or stopped) is allowed: the sensor looks forward only.
+// frontBlocked (a valid reading that is too close): only reverse is allowed (the sensor looks forward).
 inline DriveMix mixDrive(int stickX, int stickY, bool frontBlocked) {
   int throttle = axisDuty(-stickY), steer = axisDuty(stickX);
   int l = throttle + steer, r = throttle - steer;
@@ -157,11 +152,9 @@ inline DriveMix mixDrive(int stickX, int stickY, bool frontBlocked) {
   return m;
 }
 
-// ---------------------------------------------------------------- Xbox 1708 / Series X|S (BLE firmware 5.x)
-// HID input report 1, 16 bytes or more without the report id: LX LY RX RY (16-bit, centre 32768),
-// LT RT (10-bit in 16), hat (1..8, 0 = centre), 15 buttons, then byte 15 (bit 0 = Share on
-// Series X|S). Some controllers send more bytes after those 16: they are accepted and ignored
-// (V19.2 accepted exactly 16 bytes, so such a controller connected but every report was dropped).
+// ---------------------------------------------------------------- Xbox controller (BLE firmware 5.x)
+// Input report, 16+ bytes: LX LY RX RY (16-bit, centre 32768), LT RT, hat (1..8, 0 = centre),
+// 15 buttons, byte 15 bit 0 = Share. Extra bytes after these are ignored.
 struct PadReport {
   int x, y, rx, ry;
   uint8_t hat;
@@ -181,8 +174,7 @@ inline bool parseXboxReport(const uint8_t* p, size_t n, PadReport& out) {
 }
 
 // ---------------------------------------------------------------- end of speech
-// Fed with the mean absolute level of each 20 ms block of the microphone. The first 10 blocks
-// (200 ms, also discarded from the recording) measure the room's noise floor.
+// Fed the mean level of each 20 ms microphone block; the first 10 blocks measure the room.
 class SpeechEnd {
  public:
   enum Result { Continue, Ended, NoSpeech };
@@ -218,10 +210,8 @@ class SpeechEnd {
 };
 
 // ---------------------------------------------------------------- text lines
-// Splits text into lines no wider than maxWidth. measure(text, len) gives a width in pixels.
-// Left-to-right text: words from the start. Right-to-left text from the gateway is already in
-// visual order (display.long_text), so its first words are at the END of the string: lines are
-// built from the end, and each line is still a plain substring to draw left to right.
+// Splits text into lines no wider than maxWidth (measure(text, len) = pixels). Right-to-left text
+// is already in visual order, so its lines are built from the end of the string.
 struct Span {
   int start, len;
 };
@@ -268,8 +258,7 @@ int wrapLines(const char* s, bool rtl, int maxWidth, Measure measure, Span* out,
 }
 
 // ---------------------------------------------------------------- base64 (the speech test's audio)
-// Decodes standard base64 (A-Z a-z 0-9 + /, '=' padding). Returns the bytes written, or -1 for
-// a bad character or a too small buffer.
+// Returns the bytes written, or -1 for a bad character or a too small buffer.
 inline long base64Decode(const char* src, size_t len, uint8_t* dst, size_t cap) {
   auto val = [](char c) -> int {
     if (c >= 'A' && c <= 'Z') return c - 'A';

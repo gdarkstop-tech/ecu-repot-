@@ -1,18 +1,13 @@
-// BMO V19: one firmware for the ESP32-S3 N16R8 robot (AI voice in English and Arabic, face,
-// menus, 3 games, one Xbox controller, camera photos, supervised driving).
-// Built and checked with Arduino ESP32 core 4.0.0 (also written for 3.x), LovyanGFX 1.3.1,
-// NimBLE-Arduino 2.x, ArduinoJson 7.x, Adafruit_VL53L0X, U8g2 (Arabic font only).
+// BMO V19.7: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
+// menus, 3 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
+// install steps, the hardware test and the history of every change.
+// Arduino ESP32 core 4.0.0; libraries LovyanGFX, NimBLE-Arduino, ArduinoJson, Adafruit_VL53L0X, U8g2.
 // Board: ESP32S3 Dev Module, Flash 16MB, PSRAM OPI, partition "16M Flash (3MB APP/9.9MB FATFS)",
-// USB CDC On Boot Disabled, Erase All Flash Before Sketch Upload: Disabled (keeps your NVS).
-// Hardware-tested: NOT YET. See docs/BMO_V19.md for the step-by-step test.
-//
-// Safety: motors are off at boot and only move after ARM + holding LB, with a valid front
-// distance reading; Stop (GPIO14) always stops them. The AI can never move the robot.
-
-// 1 = show Arabic answers on the screen (needs the "U8g2" library). 0 = without U8g2: Arabic
-// answers are printed in the Serial Monitor only.
-#define BMO_ARABIC_TEXT 1
-#define BMO_VERSION "19.6"
+// Erase All Flash Before Sketch Upload: Disabled (keeps your settings).
+// Safety: motors are off at boot and move only after ARM + holding LB with a working front
+// distance sensor; Stop (GPIO14) always stops them. The AI can never move the robot.
+#define BMO_ARABIC_TEXT 1  // 1 = Arabic answers on the screen (needs U8g2); 0 = Serial Monitor only
+#define BMO_VERSION "19.7"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -185,16 +180,13 @@ WD9f
 )BMOPEM";
 // ---- end embedded BMO_Roots.h ----
 
-// Motor request shared by the main loop, the button task and the motor task:
+// Motor request shared by the loop, the button task and the motor task:
 // bits 0-7 left wheel + 128, bits 8-15 right wheel + 128, 0 = stop.
 static std::atomic<uint32_t> motorRequest{0};
 
-// Why the board last restarted. A white screen that comes back with the start-up picture means
-// the whole board restarted, not just the screen: this says why (a power dip, a crash...).
-// The count lives in RTC memory: it survives every restart but not switching the power off.
+// Why the board last restarted (kept in RTC memory: survives restarts, not power-off).
 RTC_NOINIT_ATTR static uint32_t restartMagic, restartCount;
 static const char* restartWhy = "power on";
-static bool restartUnexpected = false;
 
 #include "Settings.h"
 #include "Display.h"
@@ -207,61 +199,39 @@ static bool restartUnexpected = false;
 #include "Face.h"
 #include "Interface.h"
 
-// Reads the restart reason (STATUS prints it; an unexpected one is also shown on the screen).
-static void noteRestart() {
+static void noteRestart() {  // an unexpected restart is also shown on the screen 10 s later
   esp_reset_reason_t r = esp_reset_reason();
-  switch (r) {
-    case ESP_RST_POWERON: restartWhy = "power on"; break;
-    case ESP_RST_EXT: restartWhy = "reset pin"; break;
-    case ESP_RST_SW: restartWhy = "software restart"; break;
-    case ESP_RST_DEEPSLEEP: restartWhy = "wake from sleep"; break;
-    case ESP_RST_BROWNOUT: restartWhy = "power dip (brownout)"; restartUnexpected = true; break;
-    case ESP_RST_PANIC: restartWhy = "crash (panic)"; restartUnexpected = true; break;
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT: restartWhy = "watchdog (something hung)"; restartUnexpected = true; break;
-    default: restartWhy = "other"; break;  // USB upload resets land here
-  }
-  if (r == ESP_RST_POWERON || restartMagic != 0xB0B019u) {
-    restartMagic = 0xB0B019u;
-    restartCount = 0;
-  } else if (restartUnexpected) {
-    restartCount++;
+  bool unexpected = r == ESP_RST_BROWNOUT || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+  restartWhy = r == ESP_RST_POWERON ? "power on" : r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_SW ? "software restart"
+             : r == ESP_RST_BROWNOUT ? "power dip (brownout)" : r == ESP_RST_PANIC ? "crash (panic)"
+             : unexpected ? "watchdog (something hung)" : "other";  // USB upload resets are "other"
+  if (r == ESP_RST_POWERON || restartMagic != 0xB0B019u) restartMagic = 0xB0B019u, restartCount = 0;
+  else if (unexpected) restartCount++;
+  if (unexpected) {
+    laterNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
+    laterNoticeAt = 10000;
   }
 }
 
 void setup() {
-  // Outputs safe before anything else: motor driver inputs and the amplifier off.
-  for (int p : {39, 40, 41, 42, 18}) {
+  for (int p : {39, 40, 41, 42, 18}) {  // motor driver inputs and the amplifier off, first
     pinMode(p, OUTPUT);
     digitalWrite(p, LOW);
   }
   Serial.begin(115200);
   delay(300);
   noteRestart();
-  Serial.printf("\nBMO %s starting (last restart: %s, %u unexpected since power-on)\n", BMO_VERSION, restartWhy,
-                (unsigned)restartCount);
-  if (restartUnexpected) {  // shown 10 s after start-up, after the Wi-Fi message
-    laterNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
-    laterNoticeAt = 10000;
-  }
+  Serial.printf("\nBMO %s starting (last restart: %s)\n", BMO_VERSION, restartWhy);
   loadSettings();
-  pinMode(14, INPUT_PULLUP);
-  if (digitalRead(14) == LOW && cfg.spiMHz != 1) {  // Stop held at power-on: safe screen speed
-    cfg.spiMHz = 1;
-    saveSettings();
-    Serial.println("Stop held: screen SPI reset to 1 MHz");
-  }
   palette();
-  screenReady = startScreen(cfg.spiMHz, MINT);
-  shownPage = -2;  // the start-up already painted the screen mint
+  screenReady = startScreen(MINT);
+  shownPage = -2;  // the start-up painted the screen mint
   bool buttonsOk = startButtons();
   startMotors();
   audioReady = initAudio();
   micReady = initMic();
   rangeReady = initRange();
   netResults = xQueueCreate(1, sizeof(NetResult*));
-  loadStats();
   bool bleOk = startBle();
   randomSeed(esp_random());
   nextBlinkAt = millis() + 3000;
@@ -269,8 +239,7 @@ void setup() {
   Serial.printf("BMO %s ready, microphone OFF (hold Talk 1 s to turn it on)\n", BMO_VERSION);
   Serial.printf("screen=%d buttons=%d mic=%d speaker=%d range=%d pwm=%d motorSafety=%d bluetooth=%d\n", screenReady,
                 buttonsOk, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, bleOk);
-  if (!BMO_WIFI_SSID[0] || !BMO_DEVICE_TOKEN[0])
-    Serial.println("LocalConfig.h looks empty: copy your filled LocalConfig.h into this sketch folder");
+  if (!BMO_WIFI_SSID[0] || !BMO_DEVICE_TOKEN[0]) Serial.println("LocalConfig.h looks empty: copy your filled one into this folder");
   printHelp();
   showPage();
 }
@@ -287,16 +256,13 @@ void loop() {
   if (!audioActive && !micActive) pollPads();
   updateDrive();
   if (!audioActive && !micActive) {
-    if (game >= 0) {
-      if (gameFull) {
-        screenDark = true;
-        shownPage = -1;
-      }
-      drawGame();
-    } else {
+    if (game < 0) {
       showPage();
       updatePage();
       flushMessage();
+    } else {
+      if (gameFull) screenDark = true, shownPage = -1;
+      drawGame();
     }
     screenMaintenance();
   }

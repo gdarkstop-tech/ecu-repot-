@@ -1,4 +1,4 @@
-// BMO camera V19: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
+// BMO camera V19.7: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
 // Local trusted Wi-Fi only: plain HTTP, never forward a port to it or expose it to the internet.
 // One photo is kept in RAM and replaced by the next one; power off clears it.
 //   POST /snapshot  header X-BMO-Camera-Key: <password>   takes a new photo (BMO does this)
@@ -32,6 +32,13 @@ static bool browserLogin() {
   return false;
 }
 
+static bool wholeJpeg(const camera_fb_t* fb) {  // starts with FFD8 and ends with FFD9
+  if (!fb || fb->len < 2048 || fb->buf[0] != 0xFF || fb->buf[1] != 0xD8) return false;
+  for (size_t i = fb->len - 1; i > fb->len - 64; i--)  // the end may carry a few padding bytes
+    if (fb->buf[i - 1] == 0xFF && fb->buf[i] == 0xD9) return true;
+  return false;
+}
+
 static void snapshot() {
   if (!cameraKey()) {
     server.send(401, "text/plain", "Unauthorized");
@@ -41,10 +48,18 @@ static void snapshot() {
     server.send(503, "text/plain", "Camera unavailable");
     return;
   }
-  // The driver may hold a frame captured earlier: drop it, so the photo is taken now.
+  // The driver may hold a frame captured earlier: drop it, so the photo is taken now. A frame is
+  // kept only if it is a whole JPEG (FFD8 ... FFD9): on the robot a cut-off frame showed as a
+  // photo whose lower half was grey (browser) or navy (BMO). Up to 4 tries.
   camera_fb_t* fb = esp_camera_fb_get();
   if (fb) esp_camera_fb_return(fb);
-  fb = esp_camera_fb_get();
+  for (int tries = 1; tries <= 4; tries++) {
+    fb = esp_camera_fb_get();
+    if (fb && wholeJpeg(fb)) break;
+    Serial.printf("Frame %d incomplete (%u bytes): trying again\n", tries, fb ? (unsigned)fb->len : 0);
+    if (fb) esp_camera_fb_return(fb);
+    fb = nullptr;
+  }
   if (!fb) {
     server.send(503, "text/plain", "Capture failed");
     return;
@@ -66,7 +81,7 @@ static void snapshot() {
   free(latest);
   latest = img;
   latestSize = n;
-  Serial.printf("Photo taken: %u bytes\n", (unsigned)n);
+  Serial.printf("Photo taken: %u bytes, whole JPEG\n", (unsigned)n);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", "{\"ok\":true}");
 }
@@ -87,7 +102,10 @@ static void sendLatest() {
     offset += sent;
     if (!sent) delay(1);
   }
-  if (offset != latestSize) client.stop();
+  if (offset != latestSize) {
+    Serial.printf("Photo sent only %u of %u bytes (Wi-Fi too slow): closed\n", (unsigned)offset, (unsigned)latestSize);
+    client.stop();
+  }
 }
 
 static void photoForBmo() {
@@ -127,14 +145,16 @@ void setup() {
   c.pin_sccb_scl = 27;
   c.pin_pwdn = 32;
   c.pin_reset = -1;
-  c.xclk_freq_hz = 20000000;
+  // 10 MHz and one frame buffer filled only when asked: at 20 MHz with two buffers filled all the
+  // time, the camera could not always write a whole frame to PSRAM while Wi-Fi was busy.
+  c.xclk_freq_hz = 10000000;
   c.pixel_format = PIXFORMAT_JPEG;
-  c.jpeg_quality = 12;
+  c.jpeg_quality = 14;  // 0..63, lower = better; 14 keeps a VGA photo well inside the buffer
   if (psramFound()) {
     c.frame_size = FRAMESIZE_VGA;  // 640 x 480: BMO shows it at 320 x 240
-    c.fb_count = 2;
+    c.fb_count = 1;
     c.fb_location = CAMERA_FB_IN_PSRAM;
-    c.grab_mode = CAMERA_GRAB_LATEST;
+    c.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   } else {
     c.frame_size = FRAMESIZE_QVGA;
     c.fb_count = 1;
@@ -164,7 +184,7 @@ void setup() {
   server.on("/photo", HTTP_GET, photoForBmo);
   server.on("/latest", HTTP_GET, latestForBrowser);
   server.begin();
-  Serial.printf("BMO camera V19 started (rotate 180: %s)\n", ROTATE_180 ? "yes" : "no");
+  Serial.printf("BMO camera V19.7 started (PSRAM %s, rotate 180: %s)\n", psramFound() ? "found" : "NOT found", ROTATE_180 ? "yes" : "no");
 }
 
 void loop() {

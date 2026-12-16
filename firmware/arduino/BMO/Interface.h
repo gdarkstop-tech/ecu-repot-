@@ -1,53 +1,34 @@
 #pragma once
-// Pages, input (buttons, controllers, Serial) and what BMO does with network results.
-// Rules: no screen drawing while the microphone or speaker runs (the I2S buffers must be fed),
-// and no page is drawn with a full-screen fill unless the background colour changes.
-
-enum Page : int { PAGE_FACE = 0, PAGE_HOME, PAGE_GAMES, PAGE_DRIVE, PAGE_CAMERA, PAGE_FACES, PAGE_SETTINGS };
-static int page = PAGE_FACE;
-static int shownPage = -1;  // page on screen; -1 = unknown (full repaint), -2 = blank mint
-static bool screenDark = false, photoOnScreen = false;
-static uint32_t photoUntil = 0;
-static bool muted = true, voiceCapture = false, micEcho = false;
-static int menuIndex = 0, gameIndex = 0, settingsIndex = 0, faceIndex = 0;
-static String faceEmotion;
-static uint32_t faceUntil = 0, nextBlinkAt = 0, blinkOpenAt = 0;
-static bool blinkClosed = false;
-static String pendingMsg;
-static bool pendingMsgSet = false;
-static uint32_t lastPadRetry = 0, lastHeal = 0, lastReassert = 0;
-static int healBand = 0, gameBand = 0;
-static int shownPair = 0;
+// Pages, input (buttons, controller, Serial) and what BMO does with network results.
+// Rules: no drawing while the microphone or speaker runs (their I2S buffers must be fed), and no
+// full-screen fill unless the background colour changes.
+enum Page : int { PAGE_FACE, PAGE_HOME, PAGE_GAMES, PAGE_DRIVE, PAGE_CAMERA, PAGE_FACES, PAGE_SETTINGS };
+static int page = PAGE_FACE, shownPage = -1;  // shownPage: -1 unknown (full repaint), -2 blank mint
+static int menuIndex = 0, gameIndex = 0, settingsIndex = 0, faceIndex = 0, healBand = 0, gameBand = 0;
+static int shownPair = 0, prevDir = 0;
+static bool screenDark = false, photoOnScreen = false, muted = true, voiceCapture = false, micEcho = false;
+static bool blinkClosed = false, pendingMsgSet = false, shownArmed = false, shownWifi = false;
+static String faceEmotion, pendingMsg, laterNotice;  // laterNotice: why the board restarted / why no voice
 static uint16_t prevButtons = 0;
-static int prevDir = 0;
-static uint32_t dirAt = 0;
-static bool shownArmed = false, shownWifi = false;
-static uint32_t padTestUntil = 0;  // PADTEST: controller presses are only shown, nothing acts on them
-static String laterNotice;         // a message shown later: why the board restarted, why no voice
-static uint32_t laterNoticeAt = 0;
-static uint32_t lastInputAt = 0, lastFullReset = 0;  // the automatic screen restart waits for quiet
+static uint32_t photoUntil = 0, faceUntil = 0, nextBlinkAt = 0, blinkOpenAt = 0, laterNoticeAt = 0, dirAt = 0;
+static uint32_t lastPadRetry = 0, lastHeal = 0, lastReassert = 0, lastInputAt = 0, lastFullReset = 0;
 
 static void navigate(int p);
 static void showPage();
 
-// ---------------------------------------------------------------- widgets of the menu pages
+// ---------------------------------------------------------------- menu widgets
 struct Tile {
   int16_t x, y, w, h;
 };
 static Tile tiles[8];
-static int tileCount = 0, tileSel = -1;
 static TextSlot slots[16];
-static int slotCount = 0;
-static TextSlot* noticeSlot = nullptr;
-static TextSlot* stateSlot = nullptr;  // drive: armed / disarmed; games: mode and level
+static int tileCount = 0, tileSel = -1, slotCount = 0;
+static TextSlot *noticeSlot = nullptr, *stateSlot = nullptr;  // stateSlot: drive state / game level
 
 static void tileFrame(int i, bool selected, bool erase) {
   const Tile& t = tiles[i];
   uint16_t outer = erase ? MINT : SOFTINK, inner = (erase || !selected) ? MINT : INK;
-  G->drawRoundRect(t.x, t.y, t.w, t.h, 10, outer);
-  G->drawRoundRect(t.x + 1, t.y + 1, t.w - 2, t.h - 2, 9, outer);
-  G->drawRoundRect(t.x + 2, t.y + 2, t.w - 4, t.h - 4, 8, inner);
-  G->drawRoundRect(t.x + 3, t.y + 3, t.w - 6, t.h - 6, 7, inner);
+  for (int k = 0; k < 4; k++) G->drawRoundRect(t.x + k, t.y + k, t.w - 2 * k, t.h - 2 * k, 10 - k, k < 2 ? outer : inner);
   G->fillCircle(t.x + t.w - 18, t.y + t.h / 2, 5, inner);
 }
 static void tileSelect(int i) {
@@ -63,24 +44,15 @@ static TextSlot& addSlot(int x, int y, int size, const String& text, uint16_t co
   s.set(text, color ? color : INK, MINT);
   return s;
 }
-static int addTile(int x, int y, int w, int h, const String& text) {
+static void addTile(int x, int y, int w, int h, const String& text) {
   tiles[tileCount] = Tile{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
-  tileFrame(tileCount, false, false);
+  tileFrame(tileCount++, false, false);
   addSlot(x + 14, y + (h - 16) / 2, 2, text);
-  return tileCount++;
-}
-static void clearWidgets() {
-  for (int i = 0; i < tileCount; i++) tileFrame(i, false, true);
-  for (int i = 0; i < slotCount; i++) slots[i].erase(MINT);
-  tileCount = slotCount = 0;
-  tileSel = -1;
-  noticeSlot = stateSlot = nullptr;
 }
 static void forgetWidgets() {  // the screen was filled: nothing to erase
-  tileCount = slotCount = 0;
+  tileCount = slotCount = msgCount = 0;
   tileSel = -1;
   noticeSlot = stateSlot = nullptr;
-  msgCount = 0;
   faceShown = FaceLook{};
   faceTitle.shown = "";
 }
@@ -126,6 +98,10 @@ static void paintPage() {  // the screen shows only mint
   tileCount = slotCount = 0;
   tileSel = -1;
   noticeSlot = stateSlot = nullptr;
+  static const char* const homeNames[] = {"AI Assistant", "Games", "Drive", "Camera", "Faces", "Settings"};
+  static const char* const driveLines[] = {"X: arm      B / Stop: disarm", "Hold LB + left stick to drive", "Release LB = stop at once",
+                                           "Stops by itself 20 cm before", "something in front (front only)"};
+  static const int driveY[] = {104, 130, 156, 190, 212};
   switch (page) {
     case PAGE_FACE:
     case PAGE_FACES:
@@ -134,17 +110,14 @@ static void paintPage() {  // the screen shows only mint
       faceTitle.shown = "";
       faceShown = FaceLook{};
       faceSet(FaceLook{desiredFace(), false});
-      if (page == PAGE_FACES) msgShow("D-pad: change face    B: back");
-      else msgShow(muted ? "Mic off: hold Talk 1 s to turn it on" : "Press Talk and ask me something!");
+      msgShow(page == PAGE_FACES ? "D-pad: change face    B: back" : muted ? "Mic off: hold Talk 1 s to turn it on" : "Press Talk and ask me something!");
       break;
-    case PAGE_HOME: {
+    case PAGE_HOME:
       addSlot(16, 14, 3, "BMO  HOME");
-      static const char* const names[] = {"AI Assistant", "Games", "Drive", "Camera", "Faces", "Settings"};
-      for (int i = 0; i < 6; i++) addTile(16 + (i % 2) * 232, 54 + (i / 2) * 76, 216, 66, names[i]);
+      for (int i = 0; i < 6; i++) addTile(16 + (i % 2) * 232, 54 + (i / 2) * 76, 216, 66, homeNames[i]);
       tileSelect(menuIndex);
       addSlot(16, 290, 2, "A: open   B: face   D-pad: move", SOFTINK);
       break;
-    }
     case PAGE_GAMES:
       addSlot(16, 10, 3, "BMO ARCADE");
       for (int i = 0; i < GAME_COUNT; i++) addTile(60, 50 + i * 60, 360, 50, gameName(kGames[i]));
@@ -156,11 +129,7 @@ static void paintPage() {  // the screen shows only mint
     case PAGE_DRIVE:
       addSlot(18, 12, 3, "DRIVE");
       stateSlot = &addSlot(18, 56, 3, "");
-      addSlot(18, 104, 2, "X: arm      B / Stop: disarm");
-      addSlot(18, 130, 2, "Hold LB + left stick to drive");
-      addSlot(18, 156, 2, "Release LB = stop at once");
-      addSlot(18, 190, 2, "Stops by itself 20 cm before");
-      addSlot(18, 212, 2, "something in front (front only)");
+      for (int i = 0; i < 5; i++) addSlot(18, driveY[i], 2, driveLines[i]);
       addSlot(18, 240, 2, "First test: wheels lifted!", RED);
       noticeSlot = &addSlot(18, 280, 2, "");
       break;
@@ -183,32 +152,34 @@ static void paintPage() {  // the screen shows only mint
   shownArmed = !driveArmed;  // forces the drive state text
 }
 
-static void erasePage() {
-  if (shownPage == PAGE_FACE || shownPage == PAGE_FACES) {
-    faceShapes(faceShown, true);
-    faceShown = FaceLook{};
-    faceTitle.erase(MINT);
-    msgErase();
-  }
-  clearWidgets();
-}
-
-// Makes the screen show `page` (cheap unless the background must change).
-static void showPage() {
+static void showPage() {  // makes the screen show `page` (cheap unless the background changes)
   if (!screenReady || game >= 0 || audioActive || micActive) return;
+  if (photoOnScreen && (int32_t)(millis() - photoUntil) < 0) return;  // a photo stays its 10 s
   if (screenDark || photoOnScreen || shownPage == -1) {
     fillRows(MINT);
     screenDark = photoOnScreen = false;
     forgetWidgets();
   } else if (shownPage == page) {
     return;
-  } else if (shownPage != -2) {
-    erasePage();
+  } else if (shownPage != -2) {  // erase the old page's shapes and text
+    if (shownPage == PAGE_FACE || shownPage == PAGE_FACES) {
+      faceShapes(faceShown, true);
+      faceShown = FaceLook{};
+      faceTitle.erase(MINT);
+      msgErase();
+    }
+    for (int i = 0; i < tileCount; i++) tileFrame(i, false, true);
+    for (int i = 0; i < slotCount; i++) slots[i].erase(MINT);
   }
   paintPage();
 }
 
-static void redrawAll() {  // used by the band repair, inside a clip rectangle
+static void closePhoto() {  // a press ends the photo early
+  photoUntil = millis();
+  showPage();
+}
+
+static void redrawAll() {  // the whole page again (into the off-screen copy, for the repair)
   if (shownPage == PAGE_FACE || shownPage == PAGE_FACES) {
     faceShapes(faceShown, false);
     faceTitle.redraw();
@@ -218,8 +189,7 @@ static void redrawAll() {  // used by the band repair, inside a clip rectangle
   for (int i = 0; i < slotCount; i++) slots[i].redraw();
 }
 
-// Face page: emotion, blinking. Drive page: armed state.
-static void updatePage() {
+static void updatePage() {  // blinking, drive state, game level, notices
   if (shownPage != page) return;
   uint32_t now = millis();
   if (photoOnScreen) {
@@ -228,8 +198,7 @@ static void updatePage() {
   }
   if (page == PAGE_FACE || page == PAGE_FACES) {
     int f = desiredFace();
-    bool canBlink = page == PAGE_FACE && eyeHeight(f) >= 26 && f != 20;
-    if (!canBlink) blinkClosed = false;
+    if (page != PAGE_FACE || eyeHeight(f) < 26 || f == 20) blinkClosed = false;
     else if (!blinkClosed && (int32_t)(now - nextBlinkAt) >= 0) {
       blinkClosed = true;
       blinkOpenAt = now + 130;
@@ -243,24 +212,16 @@ static void updatePage() {
     shownArmed = driveArmed;
     stateSlot->set(driveArmed ? "ARMED" : "DISARMED", driveArmed ? RED : INK, MINT);
   }
-  if (page == PAGE_GAMES && stateSlot) {
-    String s = String("Level: ") + (levelChoice == 0 ? "Easy" : levelChoice == 1 ? "Medium" : "Hard");
-    stateSlot->set(s, INK, MINT);
-  }
+  if (page == PAGE_GAMES && stateSlot)
+    stateSlot->set(String("Level: ") + (levelChoice == 0 ? "Easy" : levelChoice == 1 ? "Medium" : "Hard"), INK, MINT);
   bool wifiUp = WiFi.status() == WL_CONNECTED;
   if (wifiUp != shownWifi && BMO_WIFI_SSID[0]) {
     shownWifi = wifiUp;
     if (!BMO_DEVICE_TOKEN[0]) uiMessage("Wi-Fi OK, but no device token in LocalConfig.h");
-    else uiMessage(wifiUp ? (muted ? "Wi-Fi OK. Hold Talk 1 s, then press Talk" : "Wi-Fi OK. Press Talk") : "Wi-Fi lost");
+    else uiMessage(!wifiUp ? "Wi-Fi lost" : muted ? "Wi-Fi OK. Hold Talk 1 s, then press Talk" : "Wi-Fi OK. Press Talk");
   }
-  if (driveNotice.length()) {
-    uiMessage(driveNotice);
-    driveNotice = "";
-  }
-  if (laterNotice.length() && (int32_t)(now - laterNoticeAt) >= 0) {
-    uiMessage(laterNotice);
-    laterNotice = "";
-  }
+  if (driveNotice.length()) uiMessage(driveNotice), driveNotice = "";
+  if (laterNotice.length() && (int32_t)(now - laterNoticeAt) >= 0) uiMessage(laterNotice), laterNotice = "";
   int st = pairState.load();
   if (st != shownPair) {
     shownPair = st;
@@ -270,21 +231,20 @@ static void updatePage() {
   }
 }
 
-// Full screen restart: hardware RESET and the whole start-up, exactly as at power-on (the proven
-// path), then the page is painted again. ~4.5 s at 1 MHz, with a short white flash.
-// The message on the face (an answer, for example) is kept.
+// Full screen restart, exactly as at power-on (~4.5 s, a short white flash). The face's message
+// (an answer, for example) is kept.
 static bool restartScreen() {
   MsgLine keep[3];
   int keepCount = msgCount;
   for (int i = 0; i < 3; i++) keep[i] = msgLines[i];
-  bool ok = startScreen(cfg.spiMHz, MINT);
-  shownPage = -2;  // the start-up painted the screen mint
+  bool ok = startScreen(MINT);
+  shownPage = -2;
   screenDark = photoOnScreen = false;
   forgetWidgets();
   if (game >= 0) gameFull = gameDirty = true;
   else showPage();
   if (game < 0 && (page == PAGE_FACE || page == PAGE_FACES) && shownPage == page && keepCount) {
-    msgErase();  // the page's default line, then the message that was on the screen
+    msgErase();
     for (int i = 0; i < 3; i++) msgLines[i] = keep[i];
     msgCount = keepCount;
     msgRedraw();
@@ -293,75 +253,57 @@ static bool restartScreen() {
   return ok;
 }
 
-// Keeps the screen correct over long runs: settings re-sent every 0.5 s, and the mint pages
-// repainted in 20-row bands (one every 1.5 s, the whole screen in 24 s). The page is drawn
-// off-screen first and only the finished band is sent, so nothing flickers. The band is sent
-// one row per drawing window: in V19 it went as one 28 KB block, and one garbled byte on the
-// wires turned the whole band blue or yellow, or put it upside down at the other edge.
+static void pushRows(int y0, int rows) {  // canvas rows to the screen, one row per window
+  tft.startWrite();
+  for (int y = y0; y < y0 + rows; y++) {
+    tft.setClipRect(0, y, 480, 1);
+    canvas.pushSprite(&tft, 0, 0);
+  }
+  tft.endWrite();
+  tft.clearClipRect();
+}
+
+// Keeps the screen correct over long runs: an automatic full restart (AUTORESET), the settings
+// re-sent every 0.5 s, and a slow repair: the page drawn off-screen and sent a band at a time
+// (mint pages: 20 rows every 1.5 s; games except 4 in a Row and Ping Pong: 5 rows every 0.5 s).
 static void screenMaintenance() {
   if (!screenReady || audioActive || micActive || motorRequest.load()) return;
   uint32_t now = millis();
-  // Automatic full restart (AUTORESET), as a safety net for a screen that broke completely.
-  // Never during a game, a photo, driving, a question to the AI, or within 5 s of a press.
-  if (cfg.autoReset && now - lastFullReset >= (uint32_t)cfg.autoReset * 1000u && game < 0 && !photoOnScreen &&
-      !driveArmed && !netBusy && now - lastInputAt > 5000) {
+  if (cfg.autoReset && now - lastFullReset >= (uint32_t)cfg.autoReset * 1000u && game < 0 && !photoOnScreen && !driveArmed &&
+      !netBusy && now - lastInputAt > 5000) {
     restartScreen();
     return;
   }
-  if (reassertMs && now - lastReassert >= reassertMs) {
+  if (now - lastReassert >= REASSERT_MS) {
     lastReassert = now;
     reassertPanel();
   }
-  if (game >= 0) {  // during a game: 5 rows every 0.5 s (a ~60 ms pause), the whole screen in 32 s
-    if (game == G_CONNECT4 || game == G_PONG) return;  // kept exactly as they were
-    if (!cfg.heal || now - lastHeal < 500 || !renderGameToCanvas()) return;
+  if (game >= 0) {
+    if (game == G_CONNECT4 || game == G_PONG || now - lastHeal < 500 || !renderGameToCanvas()) return;
     lastHeal = now;
-    int g0 = gameBand * 5;
+    pushRows(gameBand * 5, 5);
     gameBand = (gameBand + 1) % 64;
-    tft.startWrite();
-    for (int y = g0; y < g0 + 5; y++) {
-      tft.setClipRect(0, y, 480, 1);
-      canvas.pushSprite(&tft, 0, 0);
-    }
-    tft.endWrite();
-    tft.clearClipRect();
     return;
   }
-  if (!cfg.heal || photoOnScreen || shownPage != page || now - lastHeal < 1500) return;
+  if (!canvasReady || photoOnScreen || shownPage != page || now - lastHeal < 1500) return;
   lastHeal = now;
-  int y0 = healBand * 20;
+  canvas.fillScreen(MINT);
+  G = &canvas;
+  redrawAll();
+  G = &tft;
+  pushRows(healBand * 20, 20);
   healBand = (healBand + 1) % 16;
-  if (canvasReady) {
-    canvas.fillScreen(MINT);
-    G = &canvas;
-    redrawAll();
-    G = &tft;
-    tft.startWrite();
-    for (int y = y0; y < y0 + 20; y++) {  // one row per window
-      tft.setClipRect(0, y, 480, 1);
-      canvas.pushSprite(&tft, 0, 0);
-    }
-    tft.endWrite();
-  } else {
-    tft.setClipRect(0, y0, 480, 20);
-    for (int y = y0; y < y0 + 20; y++) tft.fillRect(0, y, 480, 1, MINT);
-    redrawAll();
-  }
-  tft.clearClipRect();
 }
 
 // ---------------------------------------------------------------- photo on screen
 static bool jpegSize(const uint8_t* d, size_t n, int& w, int& h) {
-  size_t i = 2;
-  while (i + 9 < n) {
+  for (size_t i = 2; i + 9 < n; i += 2 + ((d[i + 2] << 8) | d[i + 3])) {
     if (d[i] != 0xFF) return false;
-    uint8_t m = d[i + 1];
-    if (m >= 0xC0 && m <= 0xC3) {
+    if (d[i + 1] >= 0xC0 && d[i + 1] <= 0xC3) {
       h = (d[i + 5] << 8) | d[i + 6];
       w = (d[i + 7] << 8) | d[i + 8];
       return w > 0 && h > 0;
     }
-    i += 2 + ((d[i + 2] << 8) | d[i + 3]);
   }
   return false;
 }
@@ -376,12 +318,10 @@ static void showPhoto(const uint8_t* jpg, size_t len) {
   tft.drawJpg(jpg, len, (480 - dw) / 2, (320 - dh) / 2, dw, dh, 0, 0, scale, scale);
   photoOnScreen = true;
   photoUntil = millis() + 10000;
-  Serial.printf("PHOTO shown (%dx%d, %u bytes)\n", w, h, (unsigned)len);
 }
 
 // ---------------------------------------------------------------- actions
 static void stopAll() {
-  padTestUntil = 0;
   disarmDrive("stopped");
   voiceCapture = micEcho = false;
   if (netBusy) netCancelled = true;
@@ -397,29 +337,32 @@ static void navigate(int p) {
   showPage();
 }
 
-static bool askText(const String& text) {
+// Starts a network job; the text says what is happening, or why it cannot start.
+static bool startJob(NetJob job, const String& text, const char* doing, const char* busy = "Busy: try again") {
   NetRequest* q = new NetRequest;
-  q->job = NetJob::TextTurn;
+  q->job = job;
   q->text = text;
-  q->lang = langCode(cfg.lang);
-  q->voice = voiceHeader();
+  q->samples = micCount;
+  q->lang = job == NetJob::SpeechTest ? text : String(langCode(cfg.lang));
+  q->voice = job == NetJob::SpeechTest ? (text == "ar" && cfg.arVoice < 3 ? kArabicVoices[cfg.arVoice] : "") : voiceHeader();
   q->context = conversationContext;
-  return startNet(q);
+  bool ok = startNet(q);
+  uiMessage(ok ? doing : busy);
+  return ok;
+}
+static const char* kAiBusy = "AI busy, or wait a minute after the free limit";
+static void startSpeechTest(const char* lang) { startJob(NetJob::SpeechTest, lang, "Testing the voice..."); }
+static void startHealth() { startJob(NetJob::Health, "", "Checking the gateway..."); }
+static void requestPhoto() {
+  if (netBusy || audioActive || micActive) return;
+  disarmDrive("photo");
+  startJob(NetJob::Photo, "", "Taking a photo...");
 }
 
 static void onTalk() {
-  if (micActive) {  // second press: send what was said so far
-    micStopEarly = true;
-    return;
-  }
-  if (muted) {
-    uiMessage("Microphone is off: hold Talk 1 s to turn it on");
-    return;
-  }
-  if (netBusy) {
-    uiMessage("Still thinking...");
-    return;
-  }
+  if (micActive) return (void)(micStopEarly = true);  // second press: send what was said so far
+  if (muted) return uiMessage("Microphone is off: hold Talk 1 s to turn it on");
+  if (netBusy) return uiMessage("Still thinking...");
   if (audioActive) stopAudio();  // interrupt BMO and listen
   disarmDrive("Talk");
   if (game >= 0 || page != PAGE_FACE) navigate(PAGE_FACE);
@@ -430,84 +373,50 @@ static void onTalk() {
   if (!voiceCapture) uiMessage("Microphone failed to start");
 }
 
-static void requestPhoto() {
-  if (netBusy || audioActive || micActive) return;
-  disarmDrive("photo");
-  NetRequest* q = new NetRequest;
-  q->job = NetJob::Photo;
-  if (startNet(q)) uiMessage("Taking a photo...");
-}
-
-static void startSpeechTest(const char* lang) {
-  NetRequest* q = new NetRequest;
-  q->job = NetJob::SpeechTest;
-  q->text = lang;
-  q->voice = !strcmp(lang, "ar") && cfg.arVoice < 3 ? kArabicVoices[cfg.arVoice] : "";
-  if (startNet(q)) uiMessage(String("Testing the ") + (!strcmp(lang, "ar") ? "Arabic" : "English") + " voice...");
-  else uiMessage("Busy: try again");
-}
-
-static void startHealth() {
-  NetRequest* q = new NetRequest;
-  q->job = NetJob::Health;
-  if (startNet(q)) uiMessage("Checking the gateway...");
-}
-
 // ---------------------------------------------------------------- results
 static void handleMicEnd() {
   if (voiceCapture) {
     voiceCapture = false;
-    if (micEnd == MicEnd::Failed || micCount < MIC_MIN_SAMPLES) {
-      uiMessage("Recording failed or too short");
-    } else {
-      NetRequest* q = new NetRequest;
-      q->job = NetJob::VoiceTurn;
-      q->samples = micCount;
-      q->lang = langCode(cfg.lang);
-      q->voice = voiceHeader();
-      q->context = conversationContext;
-      if (startNet(q)) uiMessage("Thinking...");
-      else uiMessage((int32_t)(millis() - netCooldownUntil) < 0 ? "Free limit reached: wait a minute" : "AI busy");
-    }
+    if (micEnd == MicEnd::Failed || micCount < MIC_MIN_SAMPLES) uiMessage("Recording failed or too short");
+    else startJob(NetJob::VoiceTurn, "", "Thinking...", kAiBusy);
   } else if (micEcho) {
     micEcho = false;
     if (micEnd != MicEnd::Failed && !playRecording()) Serial.println("PLAY FAILED");
   }
 }
 
+static bool speak(NetResult* r) {  // plays r's audio (the speaker then owns it)
+  if (!playReply(r->pcm, r->samples, r->rate)) return false;
+  Serial.printf("BMO SPEAKING: %.1f s at %lu Hz, volume %d%%\n", r->samples / (float)r->rate, (unsigned long)r->rate, cfg.volume);
+  r->pcm = nullptr;
+  return true;
+}
+
 static void handleNetwork() {
   NetResult* r = nullptr;
   if (!netResults || xQueueReceive(netResults, &r, 0) != pdTRUE) return;
-  bool cancelled = netCancelled;
   netBusy = false;
-  if (cancelled) {
+  if (netCancelled) {
     Serial.println("NETWORK: result discarded (cancelled)");
-    freeResult(r);
-    return;
+    return freeResult(r);
   }
-  switch (r->job) {
-    case NetJob::VoiceTurn:
-    case NetJob::TextTurn: {
-      if (r->ctx == bmo::CtxAction::Replace) conversationContext = r->context;
-      else if (r->ctx == bmo::CtxAction::Clear) conversationContext = "";
-      if (r->rateLimited) netCooldownUntil = millis() + 60000;
-      if (r->transcript.length() && r->job == NetJob::VoiceTurn) Serial.println("YOU SAID: " + r->transcript);
-      if (r->ignore) {
-        uiMessage("I didn't catch that. Press Talk and try again.");
-        break;
-      }
-      if (!r->text.length()) {
-        faceEmotion = "sad";
-        faceUntil = millis() + 4000;
-        uiMessage(r->error.length() ? r->error : "No answer");
-        break;
-      }
+  if (r->job == NetJob::VoiceTurn || r->job == NetJob::TextTurn) {
+    if (r->ctx == bmo::CtxAction::Replace) conversationContext = r->context;
+    else if (r->ctx == bmo::CtxAction::Clear) conversationContext = "";
+    if (r->rateLimited) netCooldownUntil = millis() + 60000;
+    if (r->transcript.length() && r->job == NetJob::VoiceTurn) Serial.println("YOU SAID: " + r->transcript);
+    if (r->ignore) {
+      uiMessage("I didn't catch that. Press Talk and try again.");
+    } else if (!r->text.length()) {
+      faceEmotion = "sad";
+      faceUntil = millis() + 4000;
+      uiMessage(r->error.length() ? r->error : "No answer");
+    } else {
       Serial.printf("BMO (%s, %s): %s\n", r->lang.c_str(), r->emotion.c_str(), r->text.c_str());
       String noVoice = r->error;  // why there is no voice (empty = there is one)
-      if (r->photo) Serial.println("PHOTO TAKEN (open the camera's /latest page to see it)");
       faceEmotion = r->emotion;
       faceUntil = millis() + 6000;
-      if (game < 0 && page != PAGE_FACE) navigate(PAGE_FACE);  // the answer is shown and spoken on the face
+      if (game < 0 && page != PAGE_FACE) navigate(PAGE_FACE);  // shown and spoken on the face
       if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
       bool here = page == PAGE_FACE && game < 0;
       if (here && !photoOnScreen) {
@@ -515,227 +424,112 @@ static void handleNetwork() {
         msgShow(r->display.length() ? r->display : r->text, r->display.length() && r->displayRtl);
         faceSet(FaceLook{faceForEmotion(faceEmotion), false});
       }
-      if (r->pcm && here) {
-        if (playReply(r->pcm, r->samples, r->rate)) {
-          Serial.printf("BMO SPEAKING: %.1f s at %lu Hz, volume %d%%\n", r->samples / (float)r->rate,
-                        (unsigned long)r->rate, cfg.volume);
-          r->pcm = nullptr;  // owned by the speaker now
-        } else {
-          noVoice = audioReady ? "the speaker could not start" : "the speaker did not start at power-on (check its wires)";
-        }
-      } else if (r->pcm) {
-        noVoice = "not spoken during a game";
-      }
-      if (noVoice.length()) {  // shown on the screen after the answer has been read
+      if (r->pcm && !here) noVoice = "not spoken during a game";
+      else if (r->pcm && !speak(r)) noVoice = audioReady ? "the speaker could not start" : "the speaker did not start at power-on (check its wires)";
+      if (noVoice.length()) {  // shown after the answer has been read
         Serial.println("NO VOICE: " + noVoice);
         laterNotice = "No voice: " + noVoice;
         laterNoticeAt = millis() + 6000;
       }
-      break;
     }
-    case NetJob::Photo:
-      if (r->photo) {
-        uiMessage(r->jpeg ? "Photo taken!" : "Photo taken (saved on the camera)");
-        if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
-      } else {
-        uiMessage(r->error);
-      }
-      break;
-    case NetJob::SpeechTest:
-      uiMessage(r->text.length() ? r->text : r->error);
-      if (r->pcm && game < 0) {  // the test sentence on BMO's own speaker
-        flushMessage();
-        if (playReply(r->pcm, r->samples, r->rate)) {
-          Serial.printf("SPEECH TEST: playing the test sentence (%.1f s) on the speaker\n", r->samples / (float)r->rate);
-          r->pcm = nullptr;  // owned by the speaker now
-        } else {
-          Serial.println("SPEECH TEST: the speaker could not start (TONE tests it)");
-        }
-      }
-      break;
-    case NetJob::Health:
-      uiMessage(r->text.length() ? r->text : r->error);
-      break;
+  } else if (r->job == NetJob::Photo) {
+    uiMessage(!r->photo ? r->error : r->jpeg ? "Photo taken!" : "Photo taken (saved on the camera)");
+    if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
+  } else {  // SpeechTest, Health
+    uiMessage(r->text.length() ? r->text : r->error);
+    if (r->pcm && game < 0) {  // the speech test sentence, on BMO's own speaker
+      flushMessage();
+      if (!speak(r)) Serial.println("SPEECH TEST: the speaker could not start (TONE tests it)");
+    }
   }
   freeResult(r);
 }
 
 // ---------------------------------------------------------------- controller input
-static int hatDir(const PadState& p) {
+static int hatDir(const PadState& p) {  // 1 up, 2 right, 3 down, 4 left
   int h = p.hat;
-  if (h == 1 || h == 2 || h == 8) return 1;  // up
-  if (h == 3 || h == 4) return 2;            // right
-  if (h == 5 || h == 6) return 3;            // down
-  if (h == 7) return 4;                      // left
+  if (h == 1 || h == 2 || h == 8) return 1;
+  if (h == 3 || h == 4) return 2;
+  if (h == 5 || h == 6) return 3;
+  if (h == 7) return 4;
   if (abs(p.x) > 18000 || abs(p.y) > 18000) return abs(p.x) > abs(p.y) ? (p.x > 0 ? 2 : 4) : (p.y > 0 ? 3 : 1);
   return 0;
-}
-
-static void startGameFromMenu() {
-  stopAll();
-  driveMode = false;
-  resetGame(kGames[gameIndex], levelChoice);
 }
 
 static void settingsAction(int i) {
   switch (i) {
     case 0:
       stopAll();
-      if (padConnected()) uiMessage("Controller already connected");
-      else if (requestPair(false)) uiMessage("Hold the Xbox pair button now...");
-      else uiMessage("Bluetooth busy: try again");
-      break;
+      uiMessage(padConnected() ? "Controller already connected" : requestPair(false) ? "Hold the Xbox pair button now..." : "Bluetooth busy: try again");
+      return;
     case 1: cfg.lang = (cfg.lang + 1) % 3; break;
     case 2: cfg.arVoice = (cfg.arVoice + 1) % 4; break;
-    case 3: cfg.volume = cfg.volume >= 100 ? 10 : cfg.volume + 15 > 100 ? 100 : cfg.volume + 15; break;
+    case 3: cfg.volume = cfg.volume >= 100 ? 10 : min(cfg.volume + 15, 100); break;
     case 4: cfg.vad = !cfg.vad; break;
-    case 5: startSpeechTest("ar"); break;
-    default: startHealth(); break;
+    case 5: return startSpeechTest("ar");
+    default: return startHealth();
   }
-  if (i >= 1 && i <= 4) {
-    saveSettings();
-    slots[1 + i].set(settingLabel(i), INK, MINT);
-    Serial.println("SETTING " + settingLabel(i));
-  }
+  saveSettings();
+  slots[1 + i].set(settingLabel(i), INK, MINT);
+  Serial.println("SETTING " + settingLabel(i));
 }
 
 static void uiInput(int dx, int dy, uint16_t edge) {
   lastInputAt = millis();
   if (photoOnScreen) {
-    if (edge) showPage();
+    if (edge) closePhoto();
     return;
   }
   if (game >= 0) {
-    if (edge & PB) {
-      navigate(PAGE_GAMES);
-      return;
-    }
+    if (edge & PB) return navigate(PAGE_GAMES);
     if (edge & PMENU) {
       paused = !paused;
       gameFull = gameDirty = true;
       return;
     }
-    gameMove(dx, dy, edge & PA);
-    return;
+    return gameMove(dx, dy, edge & PA);
   }
-  if (edge & PB) {
-    navigate(page == PAGE_HOME ? PAGE_FACE : PAGE_HOME);
-    return;
+  if (edge & PB) return navigate(page == PAGE_HOME ? PAGE_FACE : PAGE_HOME);
+  int* sel = page == PAGE_HOME ? &menuIndex : page == PAGE_GAMES ? &gameIndex : page == PAGE_SETTINGS ? &settingsIndex : nullptr;
+  int count = page == PAGE_HOME ? 6 : page == PAGE_GAMES ? GAME_COUNT : SETTING_COUNT;
+  if (sel && (dx || dy)) {  // move in the menu (two columns on Home)
+    *sel = (*sel + dx + dy * (page == PAGE_HOME ? 2 : 1) + count) % count;
+    tileSelect(*sel);
   }
+  if (page == PAGE_FACES && (dx || dy)) faceIndex = (faceIndex + dx + dy + 31) % 31;
+  if (page == PAGE_GAMES && (edge & PY)) levelChoice = (levelChoice + 1) % 3;
+  if (!(edge & PA) && !(page == PAGE_DRIVE && (edge & PX))) return;
+  String why;
   switch (page) {
-    case PAGE_FACE:
-      if (edge & PA) navigate(PAGE_HOME);
-      break;
-    case PAGE_HOME:
-      if (dx || dy) {
-        menuIndex = (menuIndex + dx + dy * 2 + 6) % 6;
-        tileSelect(menuIndex);
-      }
-      if (edge & PA) navigate(menuIndex == 0 ? PAGE_FACE : menuIndex + 1);
-      break;
+    case PAGE_FACE: return navigate(PAGE_HOME);
+    case PAGE_HOME: return navigate(menuIndex == 0 ? PAGE_FACE : menuIndex + 1);
     case PAGE_GAMES:
-      if (dx || dy) {
-        gameIndex = (gameIndex + dx + dy + GAME_COUNT) % GAME_COUNT;
-        tileSelect(gameIndex);
-      }
-      if (edge & PY) levelChoice = (levelChoice + 1) % 3;
-      if (edge & PA) startGameFromMenu();
-      break;
+      stopAll();
+      driveMode = false;
+      return resetGame(kGames[gameIndex], levelChoice);
+    case PAGE_CAMERA: return requestPhoto();
+    case PAGE_SETTINGS: return settingsAction(settingsIndex);
     case PAGE_DRIVE:
-      if (edge & PX) {
-        String why;
-        if (canArm(why)) {
-          driveArmed = true;
-          driveNeutral = false;
-          uiMessage("Armed: release LB, centre the stick");
-        } else {
-          uiMessage("Cannot arm: " + why);
-        }
-      }
-      break;
-    case PAGE_CAMERA:
-      if (edge & PA) requestPhoto();
-      break;
-    case PAGE_FACES:
-      if (dx || dy) faceIndex = (faceIndex + dx + dy + 31) % 31;
-      break;
-    case PAGE_SETTINGS:
-      if (dx || dy) {
-        settingsIndex = (settingsIndex + dy + dx + SETTING_COUNT) % SETTING_COUNT;
-        tileSelect(settingsIndex);
-      }
-      if (edge & PA) settingsAction(settingsIndex);
-      break;
+      if (!(edge & PX)) return;
+      if (!canArm(why)) return uiMessage("Cannot arm: " + why);
+      driveArmed = true;
+      driveNeutral = false;
+      return uiMessage("Armed: release LB, centre the stick");
   }
-}
-
-// ---------------------------------------------------------------- controller test (PADTEST)
-static bool padTestOn() { return padTestUntil && (int32_t)(millis() - padTestUntil) < 0; }
-
-static String buttonNames(uint16_t b) {  // bit order of parseXboxReport (Xbox BLE firmware 5.x)
-  static const char* const kNames[16] = {"A",    "B",    "bit2", "X",    "Y",  "bit5", "LB", "RB",
-                                         "bit8", "bit9", "View", "Menu", "Xbox", "LS", "RS", "Share"};
-  String s;
-  for (int i = 0; i < 16; i++) {
-    if (!(b & (1u << i))) continue;
-    if (s.length()) s += ' ';
-    s += kNames[i];
-  }
-  return s;
-}
-
-static void startPadTest() {
-  if (game >= 0) navigate(PAGE_HOME);
-  stopAll();  // wheels disarmed; nothing else runs while testing
-  padTestUntil = millis() + 60000;
-  String who = padConnected() ? "Controller connected" : "Controller NOT connected";
-  Serial.println("PADTEST on for 60 s: press buttons and move the sticks. Send PADTEST again to finish. " + who);
-  uiMessage("Controller test: press buttons. " + who);
-}
-
-// One controller's new presses, shown on the screen and printed. Nothing acts on them.
-static void reportPadTest(const PadState& p, uint16_t pressed, int dir, bool dirChanged) {
-  static const char* const kDir[5] = {"", "up", "right", "down", "left"};
-  if (!pressed && !(dir && dirChanged)) return;
-  String what = buttonNames(pressed);
-  if (dir && dirChanged) {
-    if (what.length()) what += " + ";
-    what += kDir[dir];
-  }
-  uiMessage("Pressed: " + what);
-  Serial.printf("PADTEST new=%s held=%s | left stick x=%d y=%d | right stick x=%d y=%d | hat=%u | %lu reports\n",
-                what.c_str(), buttonNames(p.buttons).c_str(), p.x, p.y, p.rx, p.ry, p.hat,
-                (unsigned long)p.reports);
 }
 
 static void pollPads() {
   PadState p = padLive();
-  uint16_t pressed = 0;
-  bool testing = padTestOn();
-  if (padTestUntil && !testing) {
-    padTestUntil = 0;
-    uiMessage("Controller test finished");
+  uint16_t pressed = p.buttons & ~prevButtons;
+  prevButtons = p.buttons;  // 0 while disconnected
+  int d = hatDir(p), dx = 0, dy = 0;
+  if (d && (d != prevDir || millis() - dirAt > 300)) {  // a held direction repeats every 0.3 s
+    dirAt = millis();
+    dx = d == 2 ? 1 : d == 4 ? -1 : 0;
+    dy = d == 3 ? 1 : d == 1 ? -1 : 0;
   }
-  if (!p.valid) {  // disconnected
-    prevButtons = 0;
-    prevDir = 0;
-  } else {
-    pressed = p.buttons & ~prevButtons;
-    prevButtons = p.buttons;
-    int d = hatDir(p), dx = 0, dy = 0;
-    if (testing) {
-      reportPadTest(p, pressed, d, d != prevDir);
-      prevDir = d;
-      return;
-    }
-    if (d && (d != prevDir || millis() - dirAt > 300)) {
-      dirAt = millis();
-      dx = d == 2 ? 1 : d == 4 ? -1 : 0;
-      dy = d == 3 ? 1 : d == 1 ? -1 : 0;
-    }
-    prevDir = d;
-    if (dx || dy || pressed) uiInput(dx, dy, pressed);
-  }
+  prevDir = d;
+  if (dx || dy || pressed) uiInput(dx, dy, pressed);
   if (game >= 0) {
     realGame(p, pressed);
     botMove();
@@ -747,46 +541,37 @@ static void handleButtons() {
     lastInputAt = millis();
     if (b == BTN_STOP) {
       stopAll();
-      if (game >= 0) {
-        paused = true;
-        gameDirty = true;
-      }
-      if (photoOnScreen) showPage();
+      if (game >= 0) paused = gameDirty = true;
+      if (photoOnScreen) closePhoto();
       uiMessage("Stopped");
     } else if (b == BTN_MUTE) {
       muted = !muted;
       if (muted) stopAll();
       uiMessage(muted ? "Microphone off (hold Talk 1 s = on)" : "Microphone on: press Talk");
-    } else if (b == BTN_TALK) {
-      if (photoOnScreen) showPage();
+    } else {
+      if (photoOnScreen) closePhoto();
       onTalk();
     }
   }
 }
 
-// Reconnect saved controllers now and then, only while nothing else is happening.
-static void bleMaintenance() {
-  if (!bleReady || bleBusy || driveArmed || game >= 0 || netBusy || audioActive || micActive) return;
-  if (millis() - lastPadRetry < 20000) return;
+static void bleMaintenance() {  // reconnect the saved controller now and then, when nothing else runs
+  if (!bleReady || bleBusy || driveArmed || game >= 0 || netBusy || audioActive || micActive || millis() - lastPadRetry < 20000) return;
   lastPadRetry = millis();
   if (padKnown && !padConnected()) requestPair(true);
 }
 
 // ---------------------------------------------------------------- Serial commands
 static void printStatus() {
-  Serial.printf("BMO %s | screen=%d (%d MHz) mic=%d speaker=%d range=%d pwm=%d motorTask=%d\n", BMO_VERSION,
-                screenReady, cfg.spiMHz, micReady, audioReady, rangeReady, pwmReady, motorTaskReady);
-  Serial.printf("muted=%d net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d ctx=%u chars\n", muted, (bool)netBusy,
-                WiFi.status() == WL_CONNECTED, WiFi.localIP().toString().c_str(), page, game, driveArmed,
-                (unsigned)conversationContext.length());
-  Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d heal=%d | heap=%u psram=%u\n", langName(cfg.lang),
-                arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.heal, (unsigned)ESP.getFreeHeap(),
-                (unsigned)ESP.getFreePsram());
-  Serial.printf("top speed %d%% | screen full restart every %d s (0 = off) | last restart: %s | unexpected restarts since power-on: %u | up %lu s\n", cfg.driveSpeed, cfg.autoReset, restartWhy,
+  Serial.printf("BMO %s | screen=%d mic=%d speaker=%d range=%d pwm=%d motorTask=%d | heap=%u psram=%u\n", BMO_VERSION,
+                screenReady, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
+  Serial.printf("muted=%d net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d\n", muted, (bool)netBusy,
+                WiFi.status() == WL_CONNECTED, WiFi.localIP().toString().c_str(), page, game, driveArmed);
+  Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d speed=%d%% autoreset=%ds | last restart: %s (%u unexpected) | up %lus\n",
+                langName(cfg.lang), arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.driveSpeed, cfg.autoReset, restartWhy,
                 (unsigned)restartCount, (unsigned long)(millis() / 1000));
-  Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING",
-                BMO_DEVICE_TOKEN[0] ? "set" : "MISSING", cameraConfigured() ? "set" : "not set",
-                BMO_MOTOR_TEST_ENABLED ? "enabled" : "disabled");
+  Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING", BMO_DEVICE_TOKEN[0] ? "set" : "MISSING",
+                cameraConfigured() ? "set" : "not set", BMO_MOTOR_TEST_ENABLED ? "enabled" : "disabled");
   rangeReport();
   printPad();
 }
@@ -795,8 +580,8 @@ static void printHelp() {
   Serial.println(
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
-      "GAME 1..3 (XO, 4 in a Row, Ping Pong) [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE STATS | PAIR PADSTATUS PADTEST\n"
-      "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SPI <1-20> SCREEN AUTORESET <s> HEAL ON|OFF KEEP <ms>\n"
+      "GAME 1..3 (XO, 4 in a Row, Ping Pong) [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
+      "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SCREEN AUTORESET <s>\n"
       "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
 }
 
@@ -806,147 +591,108 @@ static void command(String cmd) {
   String up = cmd;
   up.toUpperCase();
   auto arg = [&](int n) { String a = cmd.substring(n); a.trim(); return a; };
-  if (up == "STOP") {
+  auto is = [&](const char* c) { return up == c; };
+  auto starts = [&](const char* c) { return up.startsWith(c); };
+  if (is("STOP")) {
     stopAll();
-    if (game >= 0) {
-      paused = true;
-      gameDirty = true;
-    }
+    if (game >= 0) paused = gameDirty = true;
     Serial.println("ALL STOPPED");
-  } else if (up == "STATUS") printStatus();
-  else if (up == "HELP" || up == "?") printHelp();
-  else if (up == "WIFI") {
+  } else if (is("STATUS")) printStatus();
+  else if (is("HELP") || is("?")) printHelp();
+  else if (is("WIFI")) {
     if (WiFi.status() == WL_CONNECTED) Serial.printf("WIFI CONNECTED | IP %s\n", WiFi.localIP().toString().c_str());
     else wifiStart();
-  } else if (up == "HEALTH") startHealth();
-  else if (up == "MUTE") {
-    muted = true;
-    stopAll();
-    uiMessage("Microphone off");
-  } else if (up == "UNMUTE") {
-    muted = false;
-    uiMessage("Microphone on: press Talk");
-  } else if (up == "TALK") onTalk();
-  else if (up.startsWith("ASK ")) {
-    if (netBusy || micActive) {
-      Serial.println("BUSY");
-      return;
-    }
+  } else if (is("HEALTH")) startHealth();
+  else if (is("MUTE") || is("UNMUTE")) {
+    muted = is("MUTE");
+    if (muted) stopAll();
+    uiMessage(muted ? "Microphone off" : "Microphone on: press Talk");
+  } else if (is("TALK")) onTalk();
+  else if (starts("ASK ")) {
+    if (netBusy || micActive) return (void)Serial.println("BUSY");
     stopAudio();
     if (game >= 0 || page != PAGE_FACE) navigate(PAGE_FACE);
-    if (askText(arg(4))) uiMessage("Thinking...");
-    else uiMessage("AI busy or cooling down after the free limit");
-  } else if (up.startsWith("LANG ")) {
+    startJob(NetJob::TextTurn, arg(4), "Thinking...", kAiBusy);
+  } else if (starts("LANG ")) {
     cfg.lang = up.endsWith("AR") ? LANG_AR : up.endsWith("EN") ? LANG_EN : LANG_AUTO;
     saveSettings();
     Serial.printf("LANGUAGE %s\n", langName(cfg.lang));
-  } else if (up.startsWith("VOICE ")) {
+  } else if (starts("VOICE ")) {
     String v = arg(6);
     v.toLowerCase();
     cfg.arVoice = kArabicVoiceDefault;
     for (int i = 0; i < 3; i++)
       if (v == kArabicVoices[i]) cfg.arVoice = i;
     saveSettings();
-    Serial.printf("ARABIC VOICE %s (English answers use the gateway's English voice, Troy)\n", arVoiceName(cfg.arVoice));
-  } else if (up.startsWith("VOLUME ")) {
+    Serial.printf("ARABIC VOICE %s (English answers use the gateway's English voice)\n", arVoiceName(cfg.arVoice));
+  } else if (starts("VOLUME ")) {
     cfg.volume = constrain(arg(7).toInt(), 0, 100);
     saveSettings();
     Serial.printf("VOLUME %d%%\n", cfg.volume);
-  } else if (up.startsWith("SPEECHTEST")) startSpeechTest(up.endsWith("EN") ? "en" : "ar");
-  else if (up == "TONE") {
+  } else if (starts("SPEECHTEST")) startSpeechTest(up.endsWith("EN") ? "en" : "ar");
+  else if (is("TONE")) {
     if (micActive || netBusy) return;
     stopAudio();
     Serial.println(playTone() ? "TONE 440 Hz, 1 s" : "TONE FAILED");
-  } else if (up == "MIC") {
+  } else if (is("MIC")) {
     if (netBusy || audioActive || micActive) return;
     disarmDrive("MIC");
     micEcho = startMic(false, MIC_RATE * 4);
-  } else if (up == "PLAY") {
+  } else if (is("PLAY")) {
     if (!micActive && !netBusy) Serial.println(playRecording() ? "PLAYING THE RECORDING" : "NOTHING TO PLAY");
-  } else if (up == "VAD ON" || up == "VAD OFF") {
-    cfg.vad = up == "VAD ON";
+  } else if (is("VAD ON") || is("VAD OFF")) {
+    cfg.vad = is("VAD ON");
     saveSettings();
     Serial.printf("STOP ON SILENCE %s\n", cfg.vad ? "ON" : "OFF");
-  } else if (up == "HOME") navigate(PAGE_HOME);
-  else if (up == "FACE") navigate(PAGE_FACE);
-  else if (up == "FACES") navigate(PAGE_FACES);
-  else if (up == "GAMES") navigate(PAGE_GAMES);
-  else if (up == "SETTINGS") navigate(PAGE_SETTINGS);
-  else if (up == "CAMERA") navigate(PAGE_CAMERA);
-  else if (up == "DRIVE") navigate(PAGE_DRIVE);
-  else if (up == "ARM") {
+  } else if (is("HOME")) navigate(PAGE_HOME);
+  else if (is("FACE")) navigate(PAGE_FACE);
+  else if (is("FACES")) navigate(PAGE_FACES);
+  else if (is("GAMES")) navigate(PAGE_GAMES);
+  else if (is("SETTINGS")) navigate(PAGE_SETTINGS);
+  else if (is("CAMERA")) navigate(PAGE_CAMERA);
+  else if (is("DRIVE")) navigate(PAGE_DRIVE);
+  else if (is("ARM")) {
     if (driveMode) uiInput(0, 0, PX);
     else Serial.println("Send DRIVE first");
-  } else if (up == "DISARM") disarmDrive("DISARM command");
-  else if (up == "WHEELS") {
+  } else if (is("DISARM")) disarmDrive("DISARM command");
+  else if (is("WHEELS")) {
     String why;
     if (startWheelTest(why)) Serial.printf("WHEELS: left wheel 1 s, then right wheel 1 s, at %d%% (wheels lifted!). Stop ends it.\n", cfg.driveSpeed);
     else Serial.println("WHEELS: cannot start: " + why);
-  } else if (up.startsWith("SPEED ")) {
+  } else if (starts("SPEED ")) {
     cfg.driveSpeed = constrain(arg(6).toInt(), 20, 100);
     saveSettings();
     Serial.printf("TOP SPEED %d%% power (saved)\n", cfg.driveSpeed);
-  }
-  else if (up == "FLIPA" || up == "FLIPB") {
+  } else if (is("FLIPA") || is("FLIPB")) {
     disarmDrive("wheel direction changed");
-    bool& r = up == "FLIPA" ? reverseA : reverseB;
+    bool& r = is("FLIPA") ? reverseA : reverseB;
     r = !r;
     Serial.printf("reverseA=%d reverseB=%d (not saved; tell us which is right)\n", reverseA, reverseB);
-  } else if (up == "PAIR" || up == "PAIR1") settingsAction(0);
-  else if (up == "PADSTATUS") printPad();
-  else if (up == "PADTEST") {
-    if (padTestOn()) {
-      padTestUntil = 0;
-      uiMessage("Controller test finished");
-    } else {
-      startPadTest();
-    }
-  }
-  else if (up == "DIST") rangeReport();
-  else if (up == "PHOTO") {
+  } else if (is("PAIR") || is("PAIR1")) settingsAction(0);
+  else if (is("PADSTATUS")) printPad();
+  else if (is("DIST")) rangeReport();
+  else if (is("PHOTO")) {
     if (game >= 0) navigate(PAGE_CAMERA);
     requestPhoto();
-  } else if (up.startsWith("GAME ")) {
+  } else if (starts("GAME ")) {
     int g = cmd.substring(5, 6).toInt() - 1;
-    if (g >= 0 && g < GAME_COUNT) {
-      navigate(PAGE_GAMES);
-      gameIndex = g;
-      levelChoice = up.indexOf(" HARD") >= 0 ? 2 : up.indexOf(" EASY") >= 0 ? 0 : 1;
-      startGameFromMenu();
-    }
-  } else if (up == "UP" || up == "DOWN" || up == "LEFT" || up == "RIGHT" || up == "A" || up == "B" || up == "X" ||
-             up == "Y" || up == "PAUSE") {
-    uiInput(up == "RIGHT" ? 1 : up == "LEFT" ? -1 : 0, up == "DOWN" ? 1 : up == "UP" ? -1 : 0,
-            up == "A" ? PA : up == "B" ? PB : up == "X" ? PX : up == "Y" ? PY : up == "PAUSE" ? PMENU : 0);
-  } else if (up == "STATS") {
-    for (int i = 0; i < GAME_COUNT; i++) {
-      int g = kGames[i];
-      Serial.printf("%s: you=%d BMO=%d draws=%d\n", gameName(g), gameStats[g][0], gameStats[g][1], gameStats[g][2]);
-    }
-  } else if (up.startsWith("SPI ")) {
-    int mhz = constrain(arg(4).toInt(), 1, 20);
-    cfg.spiMHz = mhz;
-    saveSettings();
-    tft.setSpeedMHz(mhz);
-    shownPage = -1;
-    showPage();
-    Serial.printf("SCREEN SPI %d MHz (saved). If the picture breaks: SPI 1, or hold Stop while powering on\n", mhz);
-  } else if (up == "SCREEN") {
+    if (g < 0 || g >= GAME_COUNT) return;
+    navigate(PAGE_GAMES);
+    gameIndex = g;
+    levelChoice = up.indexOf(" HARD") >= 0 ? 2 : up.indexOf(" EASY") >= 0 ? 0 : 1;
+    stopAll();
+    driveMode = false;
+    resetGame(kGames[gameIndex], levelChoice);
+  } else if (is("UP") || is("DOWN") || is("LEFT") || is("RIGHT") || is("A") || is("B") || is("X") || is("Y") || is("PAUSE")) {
+    uiInput(is("RIGHT") ? 1 : is("LEFT") ? -1 : 0, is("DOWN") ? 1 : is("UP") ? -1 : 0,
+            is("A") ? PA : is("B") ? PB : is("X") ? PX : is("Y") ? PY : is("PAUSE") ? PMENU : 0);
+  } else if (is("SCREEN")) {
     stopAll();
     Serial.printf("SCREEN RESTART %s\n", restartScreen() ? "ok" : "FAILED");
-  } else if (up.startsWith("AUTORESET")) {
+  } else if (starts("AUTORESET")) {
     cfg.autoReset = constrain(arg(9).toInt(), 0, 600);
     saveSettings();
-    if (cfg.autoReset) Serial.printf("SCREEN FULL RESTART EVERY %d s (saved)\n", cfg.autoReset);
-    else Serial.println("SCREEN FULL RESTART OFF (saved)");
-  } else if (up.startsWith("KEEP ")) {  // screen test: how often all settings are re-sent
-    reassertMs = (uint32_t)constrain(arg(5).toInt(), 0, 60000);
-    if (reassertMs) Serial.printf("SCREEN SETTINGS RE-SENT EVERY %lu ms (test only, not saved)\n", (unsigned long)reassertMs);
-    else Serial.println("SCREEN SETTINGS NOT RE-SENT (test only; a restart goes back to every 500 ms)");
-  } else if (up == "HEAL ON" || up == "HEAL OFF") {
-    cfg.heal = up == "HEAL ON";
-    saveSettings();
-    Serial.printf("SCREEN BAND REPAIR %s\n", cfg.heal ? "ON" : "OFF");
+    Serial.printf("SCREEN FULL RESTART %s %d s (saved)\n", cfg.autoReset ? "EVERY" : "OFF", cfg.autoReset);
   } else {
     Serial.println("Unknown command. HELP lists them.");
   }
