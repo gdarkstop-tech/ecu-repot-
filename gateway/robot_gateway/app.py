@@ -20,7 +20,7 @@ import os
 import re
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
@@ -272,11 +272,9 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         if item is None:
             raise HTTPException(404, {"error": "not_found"})
         pcm, rate = item
-        media = f"audio/L16;rate={rate};channels=1"
-        if isinstance(pcm, (bytes, bytearray)):
-            return Response(pcm, media_type=media, headers={"Cache-Control": "no-store"})
-        # Natural voice in pieces: stream each one as it is synthesised (chunked transfer encoding).
-        return StreamingResponse(pcm, media_type=media, headers={"Cache-Control": "no-store"})
+        # One body with a Content-Length, never a chunked stream: the robot's HTTP client busy-waits
+        # between chunks, and a pause of 5 s there restarts it (see speech.py).
+        return Response(bytes(pcm), media_type=f"audio/L16;rate={rate};channels=1", headers={"Cache-Control": "no-store"})
 
     return app
 

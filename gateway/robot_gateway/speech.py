@@ -10,9 +10,11 @@ TicketSpeech (serverless host): nothing is kept. The audio path carries a sealed
 Robots without a speaker never request audio (X-Robot-Output: text), so neither path runs.
 
 Providers that synthesise in pieces (Groq Orpheus: <= 200 characters per request) expose
-synthesize_chunks(); TicketSpeech then streams each piece as soon as it is ready, so the robot
-starts speaking after the first piece. An error on the first piece is returned as an HTTP error
-(429 for a rate limit); a later one just ends the audio early.
+synthesize_chunks(); TicketSpeech joins the pieces and sends them as one body with a
+Content-Length. It does not stream them: the robot plays the voice only once all of it has
+arrived, and while waiting between streamed pieces the ESP32 HTTP client spins without a pause,
+which tripped its 5 s watchdog (BMO restarted on every long answer). An error on the first piece
+is returned as an HTTP error (429 for a rate limit); a later one just ends the audio early.
 """
 from __future__ import annotations
 
@@ -93,8 +95,7 @@ class TicketSpeech:
             cut = cut[: int(len(cut) * 0.8)].rsplit(" ", 1)[0]  # very long reply: speak its beginning
         return None
 
-    def fetch(self, turn_id: str, device_id: str,
-              now: float | None = None) -> tuple[bytes | Iterator[bytes], int] | None:
+    def fetch(self, turn_id: str, device_id: str, now: float | None = None) -> tuple[bytes, int] | None:
         t = self.sealer.open(turn_id, device_id, TICKET_MAX_CHARS)
         now = time.time() if now is None else now
         if t is None or not isinstance(t.get("e"), int) or t["e"] < now or not isinstance(t.get("x"), str):
@@ -113,10 +114,10 @@ class TicketSpeech:
             return b"", t["r"]
         if first.sample_rate != t.get("r"):
             raise ProviderError("tts_rate_mismatch", retryable=False)
-        return _stream(itertools.chain([first], pieces)), first.sample_rate
+        return b"".join(_pieces(itertools.chain([first], pieces))), first.sample_rate
 
 
-def _stream(pieces) -> Iterator[bytes]:
+def _pieces(pieces) -> Iterator[bytes]:
     """Yield PCM piece by piece, never more than MAX_AUDIO_BYTES in total."""
     sent = 0
     try:
@@ -127,5 +128,5 @@ def _stream(pieces) -> Iterator[bytes]:
                 break
             sent += len(pcm)
             yield pcm
-    except ProviderError as exc:  # a later piece failed: the robot plays what it already has
+    except ProviderError as exc:  # a later piece failed: the robot gets the pieces made before it
         log.warning("speech stream ended early: %s", exc.code)

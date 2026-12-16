@@ -363,7 +363,7 @@ repeated syllables ("ها ها ها"). Next: hear it from the robot (`verify_har
 | Time limit: 300 s per request | AI calls give up after 25 s; the robot waits at most 25 s and then shows an error face and recovers. |
 | Monthly allowance: 1,000,000 function calls, 4 h of active CPU, 360 GB-h of memory | One question = one call (two with a speaker). Most of the time is spent waiting for Groq/Claude. If the allowance ran out, Vercel pauses the project until the next month instead of charging you. |
 | Several instances at once | The gateway's own limits (20 questions/min, 1,500/day per robot) are counted per instance, so they are approximate here. Groq's plan limits are the hard cap. |
-| No `espeak-ng` on Vercel | Voice comes from Groq Orpheus (`TTS_PROVIDER=groq`), converted to 24 kHz 16-bit mono PCM and streamed piece by piece, so the robot starts talking after the first piece. Without a speaker (`X-Robot-Output: text`) no voice is requested at all. |
+| No `espeak-ng` on Vercel | Voice comes from Groq Orpheus (`TTS_PROVIDER=groq`), converted to 24 kHz 16-bit mono PCM; the pieces are joined and sent as one body (never chunked: a pause between chunks made the robot's watchdog restart it). Without a speaker (`X-Robot-Output: text`) no voice is requested at all. |
 | First request after a quiet period is slower ("cold start") | Not measured on Vercel yet. The gateway's own start-up (importing the code) took 0.3 s in testing. |
 
 Vercel facts above come from Vercel's documentation: [Functions limits](https://vercel.com/docs/functions/limitations),

@@ -100,7 +100,7 @@ def test_serverless_tickets_use_the_router_rate():
     info = ts.deliver("robot-1", "مرحبا بك يا صديقي", "ar")
     assert info["sample_rate"] == 24000
     pcm, rate = ts.fetch(info["path"].split("/")[3], "robot-1")
-    assert rate == 24000 and b"".join(pcm)
+    assert rate == 24000 and isinstance(pcm, bytes) and len(pcm) > 0  # one body, never a stream
 
 
 # ------------------------------------------------------------------ Gemini (mocked API)

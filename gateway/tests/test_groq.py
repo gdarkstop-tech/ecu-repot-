@@ -319,7 +319,7 @@ def speak_turn(c: TestClient, text: str = "tell me a story", headers=AUTH) -> di
     return r.json()
 
 
-def test_speaker_robot_gets_streamed_24k_speech_from_any_instance():
+def test_speaker_robot_gets_24k_speech_in_one_body_from_any_instance():
     fake = FakeGroq()
     a, b = gateway(tts=groq_tts(fake)), gateway(tts=groq_tts(fake))
     reply = speak_turn(a)
@@ -330,6 +330,8 @@ def test_speaker_robot_gets_streamed_24k_speech_from_any_instance():
     assert fake.requests == []                                             # nothing synthesised yet
     got = b.get(audio["path"], headers=AUTH)                               # another instance
     assert got.status_code == 200 and got.headers["content-type"] == "audio/L16;rate=24000;channels=1"
+    # never chunked: the robot's HTTP client spins while it waits for the next chunk (watchdog restart)
+    assert "transfer-encoding" not in got.headers and int(got.headers["content-length"]) == len(got.content)
     inputs = [x["input"] for x in fake.bodies("/audio/speech")]
     assert 1 <= len(inputs) <= 2 and all(len(i) <= 200 for i in inputs)
     expected = sum(int(0.02 * len(i) * 24000) for i in inputs) + int(0.12 * 24000) * (len(inputs) - 1)

@@ -156,8 +156,10 @@ turns starts fresh.
   `format` = `pcm_s16le`, `sample_rate` ∈ 8000/16000/22050/24000. `bytes` / `duration_ms` are
   present only when known (a serverless gateway synthesises speech when the audio is fetched).
   Replies over 12 KB are rejected. Bodies may use `Content-Length` or chunked transfer encoding.
-- With the Groq Orpheus voice the rate is 24000 and the audio is streamed with chunked transfer
-  encoding, one piece (≤ 200 characters of text) at a time.
+- With the Groq Orpheus voice the rate is 24000. The pieces (≤ 200 characters of text each) are
+  joined and sent as one body with `Content-Length`, never chunked: the ESP32 HTTP client spins
+  without a pause while it waits for the next chunk, and a 5 s wait there restarted the robot
+  (task watchdog). Gateway 0.8.2 and later.
 
 ### `GET /v1/turns/{id}/audio`
 
