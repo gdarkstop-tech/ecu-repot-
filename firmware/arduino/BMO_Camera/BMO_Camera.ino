@@ -1,4 +1,4 @@
-// BMO camera V19.7: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
+// BMO camera V19.8: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
 // Local trusted Wi-Fi only: plain HTTP, never forward a port to it or expose it to the internet.
 // One photo is kept in RAM and replaced by the next one; power off clears it.
 //   POST /snapshot  header X-BMO-Camera-Key: <password>   takes a new photo (BMO does this)
@@ -86,6 +86,8 @@ static void snapshot() {
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
+// Sends the photo while it keeps moving: it gives up only after 5 s with no progress (or 20 s
+// in all). On the robot a send stalled after 3-4 KB: see setup() for the Wi-Fi power saving.
 static void sendLatest() {
   if (!latest || !latestSize) {
     server.send(404, "text/plain", "No photo yet");
@@ -96,14 +98,24 @@ static void sendLatest() {
   server.send(200, "image/jpeg", "");
   WiFiClient client = server.client();
   size_t offset = 0;
-  uint32_t at = millis();
-  while (offset < latestSize && client.connected() && millis() - at < 5000) {
-    size_t sent = client.write(latest + offset, min((size_t)1024, latestSize - offset));
-    offset += sent;
-    if (!sent) delay(1);
+  uint32_t start = millis(), moved = start;
+  while (offset < latestSize && client.connected()) {
+    size_t sent = client.write(latest + offset, min((size_t)1436, latestSize - offset));
+    if (sent) {
+      offset += sent;
+      moved = millis();
+    } else if (millis() - moved > 5000 || millis() - start > 20000) {
+      break;
+    } else {
+      delay(2);
+    }
   }
-  if (offset != latestSize) {
-    Serial.printf("Photo sent only %u of %u bytes (Wi-Fi too slow): closed\n", (unsigned)offset, (unsigned)latestSize);
+  unsigned ms = millis() - start;
+  if (offset == latestSize) {
+    Serial.printf("Photo sent: %u bytes in %u ms (signal %d dBm)\n", (unsigned)offset, ms, (int)WiFi.RSSI());
+  } else {
+    Serial.printf("Photo sent only %u of %u bytes in %u ms (signal %d dBm): the Wi-Fi link stopped. %s\n", (unsigned)offset,
+                  (unsigned)latestSize, ms, (int)WiFi.RSSI(), WiFi.RSSI() < -75 ? "Weak signal: move the camera nearer the router." : "");
     client.stop();
   }
 }
@@ -173,6 +185,9 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // Wi-Fi power saving off (as in Espressif's own camera example): with it on, the radio sleeps
+  // between router beacons and a photo transfer can stall after a few KB.
+  WiFi.setSleep(false);
   const char* headers[] = {"X-BMO-Camera-Key"};
   server.collectHeaders(headers, 1);
   server.on("/health", HTTP_GET, []() {
@@ -182,19 +197,26 @@ void setup() {
   server.on("/photo", HTTP_GET, photoForBmo);
   server.on("/latest", HTTP_GET, latestForBrowser);
   server.begin();
-  Serial.printf("BMO camera V19.7 started (PSRAM %s, rotate 180: %s)\n", psramFound() ? "found" : "NOT found", ROTATE_180 ? "yes" : "no");
+  Serial.printf("BMO camera V19.8 started (PSRAM %s, rotate 180: %s)\n", psramFound() ? "found" : "NOT found", ROTATE_180 ? "yes" : "no");
 }
 
 void loop() {
   bool online = WiFi.status() == WL_CONNECTED;
   if (cameraReady && online) server.handleClient();
-  static uint32_t lastReport = 0;  // the state every 10 s, so it is seen whenever the monitor opens
-  if (!lastReport || millis() - lastReport >= 10000) {
+  // The state every 10 s while something is wrong, every 60 s once it works (so it is seen
+  // whenever the monitor opens), with the Wi-Fi signal: -30 to -67 dBm good, below -75 weak.
+  static uint32_t lastReport = 0;
+  if (!lastReport || millis() - lastReport >= (online && cameraReady ? 60000u : 10000u)) {
     lastReport = millis() | 1;
     if (!configured) Serial.println("NOT SET: fill WIFI_SSID, WIFI_PASSWORD and a 12+ character CAMERA_PASSWORD at the top of this sketch, then upload again.");
     else if (!cameraReady) Serial.println("Camera initialization failed: check the board is an AI Thinker ESP32-CAM and the ribbon cable.");
     else if (!online) Serial.printf("Wi-Fi: connecting to \"%s\" (status %d). It must be 2.4 GHz and the password right.\n", WIFI_SSID, (int)WiFi.status());
-    else Serial.printf("Camera IP: %s  ->  in BMO's LocalConfig.h: BMO_CAMERA_URL = \"http://%s\"\n", WiFi.localIP().toString().c_str(), WiFi.localIP().toString().c_str());
+    else {
+      String ip = WiFi.localIP().toString();
+      int rssi = WiFi.RSSI();
+      Serial.printf("Camera IP: %s, signal %d dBm%s  ->  in BMO's LocalConfig.h: BMO_CAMERA_URL = \"http://%s\"\n", ip.c_str(), rssi,
+                    rssi < -75 ? " (WEAK: move the camera nearer the router)" : "", ip.c_str());
+    }
   }
   delay(5);
 }

@@ -8,12 +8,30 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.7: 1,535,659 B flash (48 %), 67,088 B RAM |
-| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V19.7: 442,973 B |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.8: 1,536,811 B flash (48 %), 67,088 B RAM |
+| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V19.8: 443,021 B |
 | Host unit tests: `tests/logic_test.cpp` (73 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
-| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | ❌ **not tested on hardware yet**: follow the test below |
+| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), XO, driving |
+
+## V19.8: the photo arrives whole (camera Wi-Fi)
+
+The robot's log after V19.7: the camera now takes **whole** photos (`Photo taken: 20181 bytes,
+whole JPEG`) and BMO reaches it (`CAMERA snapshot HTTP 200`), but sending the photo stopped after
+3–4 KB, to the browser and to BMO alike (`Photo sent only 3072 of 20181 bytes`). The browser then
+shows the top of the picture and grey below; BMO said "Photo taken (saved on the camera)".
+
+- `BMO_Camera.ino` turns off Wi-Fi power saving (`WiFi.setSleep(false)`, as in Espressif's own
+  camera example): with it on, the radio sleeps between router beacons and a transfer can stall.
+- The send now gives up only after 5 s **without progress** (20 s in all), not after 5 s in all,
+  and prints `Photo sent: N bytes in X ms (signal -NN dBm)`. The status line shows the Wi-Fi
+  signal and says when it is weak (below -75 dBm: move the camera nearer the router; check the
+  ESP32-CAM antenna jumper is set to the board antenna if no external antenna is fitted).
+  The status is printed every 10 s while something is wrong and every 60 s once it works.
+- BMO tries the download twice (the photo stays on the camera), prints
+  `CAMERA photo try N: HTTP 200, X of Y bytes`, and says on screen why there is no photo:
+  `Photo taken, but only 4 of 19 KB arrived: the camera's Wi-Fi is too weak`.
 
 ## V19.7: smaller code, and the camera photo shown whole on BMO
 
@@ -263,7 +281,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.7 starting (last restart: ...)`, `BMO 19.7 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 19.8 starting (last restart: ...)`, `BMO 19.8 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: hold Talk 1 s → "Microphone on: press Talk" (face changes from

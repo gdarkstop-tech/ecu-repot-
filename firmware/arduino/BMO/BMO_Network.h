@@ -184,16 +184,24 @@ static void capturePhoto(NetResult& r) {
     }
   }
   r.photo = true;
-  if (netCancelled) return;
-  WiFiClient c;
-  HTTPClient h;
-  if (cameraCall(h, c, "/photo", false) != 200) return h.end();
-  BoundedSink jpg(300 * 1024);
-  int got = h.writeToStream(&jpg);
-  h.end();
-  if (got > 0 && !jpg.overflow && jpg.used > 4 && jpg.bytes[0] == 0xFF && jpg.bytes[1] == 0xD8) {
-    r.jpegLen = jpg.used;
-    r.jpeg = jpg.take();
+  // The photo stays on the camera, so a download that stops half way is tried once more.
+  for (int attempt = 1; attempt <= 2 && !netCancelled; attempt++) {
+    WiFiClient c;
+    HTTPClient h;
+    int s = cameraCall(h, c, "/photo", false), size = h.getSize();
+    BoundedSink jpg(300 * 1024);
+    int got = s == 200 ? h.writeToStream(&jpg) : 0;
+    h.end();
+    bool whole = got > 0 && !jpg.overflow && jpg.used > 4 && (size <= 0 || (int)jpg.used == size) && jpg.bytes[0] == 0xFF && jpg.bytes[1] == 0xD8;
+    Serial.printf("CAMERA photo try %d: HTTP %d, %u of %d bytes%s\n", attempt, s, (unsigned)jpg.used, size, whole ? "" : " (incomplete)");
+    if (whole) {
+      r.jpegLen = jpg.used;
+      r.jpeg = jpg.take();
+      r.error = "";
+      return;
+    }
+    r.error = s != 200 ? "Photo taken, but the camera answered HTTP " + String(s)
+                       : "Photo taken, but only " + String(jpg.used / 1024) + " of " + String(size / 1024) + " KB arrived: the camera's Wi-Fi is too weak";
   }
 }
 
@@ -274,7 +282,7 @@ static void runTurn(const NetRequest& q, NetResult& r) {
   // Only an exact phrase of what the child said takes a photo, never the AI's own answer.
   if (bmo::isCameraCommand(r.transcript.c_str()) && cameraConfigured()) {
     capturePhoto(r);
-    if (!r.photo) Serial.println("CAMERA: " + r.error);
+    if (!r.jpeg) Serial.println("CAMERA: " + r.error);
     r.error = "";
   }
   String path = (const char*)(doc["audio"]["path"] | "");

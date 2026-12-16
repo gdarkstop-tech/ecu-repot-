@@ -1,4 +1,4 @@
-// BMO V19.7: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
+// BMO V19.8: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
 // menus, 3 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
 // install steps, the hardware test and the history of every change.
 // Arduino ESP32 core 4.0.0; libraries LovyanGFX, NimBLE-Arduino, ArduinoJson, Adafruit_VL53L0X, U8g2.
@@ -7,7 +7,7 @@
 // Safety: motors are off at boot and move only after ARM + holding LB with a working front
 // distance sensor; Stop (GPIO14) always stops them. The AI can never move the robot.
 #define BMO_ARABIC_TEXT 1  // 1 = Arabic answers on the screen (needs U8g2); 0 = Serial Monitor only
-#define BMO_VERSION "19.7"
+#define BMO_VERSION "19.8"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>

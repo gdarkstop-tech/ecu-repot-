@@ -433,7 +433,7 @@ static void handleNetwork() {
       }
     }
   } else if (r->job == NetJob::Photo) {
-    uiMessage(!r->photo ? r->error : r->jpeg ? "Photo taken!" : "Photo taken (saved on the camera)");
+    uiMessage(!r->photo ? r->error : r->jpeg ? "Photo taken!" : r->error.length() ? r->error : "Photo taken (saved on the camera)");
     if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
   } else {  // SpeechTest, Health
     uiMessage(r->text.length() ? r->text : r->error);
