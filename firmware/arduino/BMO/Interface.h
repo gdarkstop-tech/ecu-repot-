@@ -6,7 +6,7 @@ enum Page : int { PAGE_FACE, PAGE_HOME, PAGE_GAMES, PAGE_DRIVE, PAGE_CAMERA, PAG
 static int page = PAGE_FACE, shownPage = -1;  // shownPage: -1 unknown (full repaint), -2 blank mint
 static int menuIndex = 0, gameIndex = 0, settingsIndex = 0, faceIndex = 0, healBand = 0, gameBand = 0;
 static int shownPair = 0, prevDir = 0;
-static bool screenDark = false, photoOnScreen = false, muted = true, voiceCapture = false, micEcho = false;
+static bool screenDark = false, photoOnScreen = false, voiceCapture = false, micEcho = false;
 static bool blinkClosed = false, pendingMsgSet = false, shownArmed = false, shownWifi = false;
 static String faceEmotion, pendingMsg, laterNotice;  // laterNotice: why the board restarted / why no voice
 static uint16_t prevButtons = 0;
@@ -90,7 +90,6 @@ static int desiredFace() {
   if (audioActive) return F_SPEAKING;
   if (netBusy) return F_THINKING;
   if (faceUntil && (int32_t)(millis() - faceUntil) < 0 && faceEmotion.length()) return faceForEmotion(faceEmotion);
-  if (muted) return F_MUTED;
   return (!BMO_WIFI_SSID[0] || WiFi.status() == WL_CONNECTED) ? F_NEUTRAL : F_OFFLINE;
 }
 
@@ -110,7 +109,7 @@ static void paintPage() {  // the screen shows only mint
       faceTitle.shown = "";
       faceShown = FaceLook{};
       faceSet(FaceLook{desiredFace(), false});
-      msgShow(page == PAGE_FACES ? "D-pad: change face    B: back" : muted ? "Mic off: hold Talk 1 s to turn it on" : "Press Talk and ask me something!");
+      msgShow(page == PAGE_FACES ? "D-pad: change face    B: back" : "Press Talk and ask me something!");
       break;
     case PAGE_HOME:
       addSlot(16, 14, 3, "BMO  HOME");
@@ -218,7 +217,7 @@ static void updatePage() {  // blinking, drive state, game level, notices
   if (wifiUp != shownWifi && BMO_WIFI_SSID[0]) {
     shownWifi = wifiUp;
     if (!BMO_DEVICE_TOKEN[0]) uiMessage("Wi-Fi OK, but no device token in LocalConfig.h");
-    else uiMessage(!wifiUp ? "Wi-Fi lost" : muted ? "Wi-Fi OK. Hold Talk 1 s, then press Talk" : "Wi-Fi OK. Press Talk");
+    else uiMessage(!wifiUp ? "Wi-Fi lost" : "Wi-Fi OK. Press Talk");
   }
   if (driveNotice.length()) uiMessage(driveNotice), driveNotice = "";
   if (laterNotice.length() && (int32_t)(now - laterNoticeAt) >= 0) uiMessage(laterNotice), laterNotice = "";
@@ -361,7 +360,6 @@ static void requestPhoto() {
 
 static void onTalk() {
   if (micActive) return (void)(micStopEarly = true);  // second press: send what was said so far
-  if (muted) return uiMessage("Microphone is off: hold Talk 1 s to turn it on");
   if (netBusy) return uiMessage("Still thinking...");
   if (audioActive) stopAudio();  // interrupt BMO and listen
   disarmDrive("Talk");
@@ -544,10 +542,6 @@ static void handleButtons() {
       if (game >= 0) paused = gameDirty = true;
       if (photoOnScreen) closePhoto();
       uiMessage("Stopped");
-    } else if (b == BTN_MUTE) {
-      muted = !muted;
-      if (muted) stopAll();
-      uiMessage(muted ? "Microphone off (hold Talk 1 s = on)" : "Microphone on: press Talk");
     } else {
       if (photoOnScreen) closePhoto();
       onTalk();
@@ -565,7 +559,7 @@ static void bleMaintenance() {  // reconnect the saved controller now and then, 
 static void printStatus() {
   Serial.printf("BMO %s | screen=%d mic=%d speaker=%d range=%d pwm=%d motorTask=%d | heap=%u psram=%u\n", BMO_VERSION,
                 screenReady, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
-  Serial.printf("muted=%d net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d\n", muted, (bool)netBusy,
+  Serial.printf("net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d\n", (bool)netBusy,
                 WiFi.status() == WL_CONNECTED, WiFi.localIP().toString().c_str(), page, game, driveArmed);
   Serial.printf("lang=%s arabicVoice=%s volume=%d%% vad=%d speed=%d%% autoreset=%ds | last restart: %s (%u unexpected) | up %lus\n",
                 langName(cfg.lang), arVoiceName(cfg.arVoice), cfg.volume, cfg.vad, cfg.driveSpeed, cfg.autoReset, restartWhy,
@@ -578,11 +572,11 @@ static void printStatus() {
 
 static void printHelp() {
   Serial.println(
-      "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
+      "STATUS HELP WIFI HEALTH | TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY VAD ON|OFF | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..3 (XO, 4 in a Row, Ping Pong) [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
       "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SCREEN AUTORESET <s>\n"
-      "Buttons: Talk = press; hold Talk 1 s = microphone on/off; Stop = stop everything");
+      "Buttons: Talk = listen (press again = send now; while BMO speaks = interrupt it); Stop = stop everything");
 }
 
 static void command(String cmd) {
@@ -603,11 +597,7 @@ static void command(String cmd) {
     if (WiFi.status() == WL_CONNECTED) Serial.printf("WIFI CONNECTED | IP %s\n", WiFi.localIP().toString().c_str());
     else wifiStart();
   } else if (is("HEALTH")) startHealth();
-  else if (is("MUTE") || is("UNMUTE")) {
-    muted = is("MUTE");
-    if (muted) stopAll();
-    uiMessage(muted ? "Microphone off" : "Microphone on: press Talk");
-  } else if (is("TALK")) onTalk();
+  else if (is("TALK")) onTalk();
   else if (starts("ASK ")) {
     if (netBusy || micActive) return (void)Serial.println("BUSY");
     stopAudio();

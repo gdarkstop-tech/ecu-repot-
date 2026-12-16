@@ -1,4 +1,4 @@
-// BMO V19.8: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
+// BMO V19.9: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
 // menus, 3 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
 // install steps, the hardware test and the history of every change.
 // Arduino ESP32 core 4.0.0; libraries LovyanGFX, NimBLE-Arduino, ArduinoJson, Adafruit_VL53L0X, U8g2.
@@ -7,7 +7,7 @@
 // Safety: motors are off at boot and move only after ARM + holding LB with a working front
 // distance sensor; Stop (GPIO14) always stops them. The AI can never move the robot.
 #define BMO_ARABIC_TEXT 1  // 1 = Arabic answers on the screen (needs U8g2); 0 = Serial Monitor only
-#define BMO_VERSION "19.8"
+#define BMO_VERSION "19.9"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -236,7 +236,7 @@ void setup() {
   randomSeed(esp_random());
   nextBlinkAt = millis() + 3000;
   wifiStart();
-  Serial.printf("BMO %s ready, microphone OFF (hold Talk 1 s to turn it on)\n", BMO_VERSION);
+  Serial.printf("BMO %s ready: press Talk and ask me something\n", BMO_VERSION);
   Serial.printf("screen=%d buttons=%d mic=%d speaker=%d range=%d pwm=%d motorSafety=%d bluetooth=%d\n", screenReady,
                 buttonsOk, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, bleOk);
   if (!BMO_WIFI_SSID[0] || !BMO_DEVICE_TOKEN[0]) Serial.println("LocalConfig.h looks empty: copy your filled one into this folder");

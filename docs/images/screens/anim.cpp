@@ -57,7 +57,7 @@ int main() {
   face(F_SPEAKING, false, "Wow, the sun is a star!", 1600);
   face(faceForEmotion("surprised"), false, "Wow, the sun is a star!", 1500);
   face(faceForEmotion("love"), false, "I like you too!", 1600);
-  face(F_MUTED, false, "Mic off: hold Talk 1 s to turn it on", 1600);
+  face(F_NEUTRAL, false, idle, 1600);
 
   // ---- every face in the gallery (one second each)
   begin("faces");

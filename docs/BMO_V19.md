@@ -8,12 +8,25 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.8: 1,536,811 B flash (48 %), 67,088 B RAM |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V19.9: 1,536,203 B flash (48 %), 67,088 B RAM |
 | Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V19.8: 443,021 B |
 | Host unit tests: `tests/logic_test.cpp` (73 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
-| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), XO, driving |
+| Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), Talk without mute (V19.9), XO, driving |
+
+## V19.9: no mute, Talk reacts at once
+
+Asked on the robot: "make it all the time unmuted so I can talk to the AI all the time", because
+holding Talk 1 s for mute felt laggy.
+
+- **No mute any more.** BMO starts ready to listen; the `muted` state, the hold-1 s action and
+  the `MUTE` / `UNMUTE` commands are removed. The microphone still records **only after Talk is
+  pressed** (as before), and stops ~1.2 s after you stop talking.
+- **Talk acts on the press** (30 ms debounce), not on the release: before, a short press had to
+  wait for the release to tell it from a 1 s hold. Stop is unchanged (on the press).
+- `face-muted.png` now shows the "muted" face in the face gallery (the face itself is still one
+  of the 31). The other 12 screen pictures are byte-identical.
 
 ## V19.8: the photo arrives whole (camera Wi-Fi)
 
@@ -280,13 +293,13 @@ Pins and wiring (no GPIO changes), NVS (only BMO's own namespaces `bmo18settings
 Put the robot on a box so the **wheels cannot touch anything** for all steps. For extra safety
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
-1. **Boot**: the screen turns mint, the face appears, the title reads `muted`. Serial shows
-   `BMO 19.8 starting (last restart: ...)`, `BMO 19.8 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+1. **Boot**: the screen turns mint, the face appears, the title reads `neutral`. Serial shows
+   `BMO 19.9 starting (last restart: ...)`, `BMO 19.9 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
-2. **Buttons**: hold Talk 1 s → "Microphone on: press Talk" (face changes from
-   `muted` to `neutral`); hold Talk 1 s again → "Microphone off". Stop → "Stopped". Each press
-   reacts once, even right after a face change. The eyes blink every 4–7 s.
+2. **Buttons**: press Talk → the face turns to `listening` at once; press Talk again → it
+   sends. Stop → "Stopped". Each press reacts once, even right after a face change. The eyes
+   blink every 4–7 s.
 3. **Speaker**: `TONE` → a clear 1 s beep. `VOLUME 40` / `VOLUME 80` change the loudness.
 4. **Microphone**: `MIC` → talk for 4 s → you hear yourself. `MIC peak=` lines should rise
    while you speak (note the `floor` value).
@@ -327,7 +340,7 @@ values when quiet and when talking.
 
 ## Serial commands
 
-`STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
+`STATUS HELP WIFI HEALTH` · `TALK ASK <text>` · `LANG AUTO|EN|AR` ·
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `VAD ON|OFF` · `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..3 [EASY|HARD]` (XO, 4 in a Row, Ping Pong) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·

@@ -47,7 +47,7 @@ int main() {
   draw("game-xo-win");
   // ---- faces
   facePage(F_NEUTRAL, false, "Press Talk and ask me something!", "face-neutral");
-  facePage(F_MUTED, false, "Mic off: hold Talk 1 s to turn it on", "face-muted");
+  facePage(faceForEmotion("muted"), false, "D-pad: change face    B: back", "face-muted");  // in the face gallery
   facePage(F_LISTENING, false, "Listening... (Talk again = send now)", "face-listening");
   facePage(F_THINKING, false, "Thinking...", "face-thinking");
   facePage(faceForEmotion("happy"), false, "7 + 5 = 12. Great question!", "face-happy");
