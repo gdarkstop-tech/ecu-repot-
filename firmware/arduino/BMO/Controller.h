@@ -17,6 +17,7 @@ struct PadState {
   bool valid = false;
 };
 static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PVIEW = 1024, PMENU = 2048;
+static constexpr uint16_t PL3 = 8192, PR3 = 16384;  // the sticks' clicks
 
 static PadState padData;
 static NimBLEClient* padClient = nullptr;

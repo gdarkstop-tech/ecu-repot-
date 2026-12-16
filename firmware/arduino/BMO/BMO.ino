@@ -1,4 +1,4 @@
-// BMO V21.0: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
+// BMO V21.1: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
 // menus, 10 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
 // install steps, the hardware test and the history of every change.
 // Arduino ESP32 core 4.0.0; libraries LovyanGFX, NimBLE-Arduino, ArduinoJson, Adafruit_VL53L0X, U8g2.
@@ -7,12 +7,13 @@
 // Safety: motors are off at boot and move only after ARM + holding LB with a working front
 // distance sensor; Stop (GPIO14) always stops them. The AI can never move the robot.
 #define BMO_ARABIC_TEXT 1  // 1 = Arabic answers on the screen (needs U8g2); 0 = Serial Monitor only
-#define BMO_VERSION "21.0"
+#define BMO_VERSION "21.1"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <math.h>
 #include <driver/i2s_std.h>
+#include <esp_core_dump.h>
 #include <esp_heap_caps.h>
 #include <Wire.h>
 #include <Adafruit_VL53L0X.h>
@@ -185,8 +186,9 @@ WD9f
 static std::atomic<uint32_t> motorRequest{0};
 
 // Why the board last restarted (kept in RTC memory: survives restarts, not power-off).
-RTC_NOINIT_ATTR static uint32_t restartMagic, restartCount;
+RTC_NOINIT_ATTR static uint32_t restartMagic, restartCount, lastCrashSum;
 static const char* restartWhy = "power on";
+static String crashWhere;  // after a crash: the task that crashed, and what BMO was doing
 
 #include "Settings.h"
 #include "Display.h"
@@ -200,18 +202,44 @@ static const char* restartWhy = "power on";
 #include "Gallery.h"
 #include "Interface.h"
 
+// A crash or watchdog makes the system save a crash record (the task, where, and its backtrace)
+// in the flash part "coredump" of the partition scheme; only the system writes it. BMO reads it
+// after the restart: a record it has not reported before is printed, and its task returned.
+static String newCrashRecord(bool report) {
+  static esp_core_dump_summary_t s;  // ~300 bytes
+  if (esp_core_dump_get_summary(&s) != ESP_OK) return "";
+  uint32_t sum = s.exc_pc, depth = s.exc_bt_info.depth < 16 ? s.exc_bt_info.depth : 16;
+  for (uint32_t i = 0; i < depth; i++) sum = sum * 31 + s.exc_bt_info.bt[i];
+  if (sum == lastCrashSum) return "";
+  lastCrashSum = sum;
+  if (!report) return "";
+  char why[200] = "";
+  esp_core_dump_get_panic_reason(why, sizeof(why));
+  for (char* c = why; *c; c++)
+    if (*c == '\n' || *c == '\r') *c = ' ';
+  Serial.printf("LAST CRASH: %s\n  task %s, PC 0x%08lx, backtrace:", why, s.exc_task, (unsigned long)s.exc_pc);
+  for (uint32_t i = 0; i < depth; i++) Serial.printf(" 0x%08lx", (unsigned long)s.exc_bt_info.bt[i]);
+  Serial.println(s.exc_bt_info.corrupted ? " (cut short)" : "");
+  return String(s.exc_task);
+}
+
 static void noteRestart() {  // an unexpected restart is also shown on the screen 10 s later
   esp_reset_reason_t r = esp_reset_reason();
   bool unexpected = r == ESP_RST_BROWNOUT || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
   restartWhy = r == ESP_RST_POWERON ? "power on" : r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_SW ? "software restart"
              : r == ESP_RST_BROWNOUT ? "power dip (brownout)" : r == ESP_RST_PANIC ? "crash (panic)"
              : unexpected ? "watchdog (something hung)" : "other";  // USB upload resets are "other"
-  if (r == ESP_RST_POWERON || restartMagic != 0xB0B019u) restartMagic = 0xB0B019u, restartCount = 0;
+  bool fresh = r == ESP_RST_POWERON || restartMagic != 0xB0B019u;  // RTC memory not kept
+  if (fresh) restartMagic = 0xB0B019u, restartCount = 0, lastCrashSum = 0, netStageNow = NS_IDLE;
   else if (unexpected) restartCount++;
-  if (unexpected) {
-    laterNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)";
-    laterNoticeAt = 10000;
-  }
+  String task = newCrashRecord(unexpected && !fresh);  // at power on: remember the old record, quietly
+  const char* doing = netStageNow > NS_IDLE && netStageNow < NS_COUNT ? kNetStage[netStageNow] : "";
+  netStageNow = NS_IDLE;
+  if (!unexpected) return;
+  if (task.length()) crashWhere = "in " + task + (task == "BMO-net" && doing[0] ? String(", ") + doing : String(""));
+  else if (doing[0]) crashWhere = String("while ") + doing;
+  laterNotice = String("Restarted: ") + restartWhy + " (" + restartCount + "x)" + (crashWhere.length() ? " " + crashWhere : String(""));
+  laterNoticeAt = 10000;
 }
 
 void setup() {
@@ -260,6 +288,7 @@ void loop() {
     faceTalk();  // the mouth moves with the voice
   }
   if (!audioActive && !micRecording()) pollPads();
+  padResetButton();  // R3: screen restart; held 3 s: BMO restarts
   updateDrive();
   if (!audioActive && !micRecording()) {
     if (game < 0) {

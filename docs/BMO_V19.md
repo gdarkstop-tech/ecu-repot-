@@ -8,12 +8,47 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V21.0: 1,602,307 B flash (50 %), 70,848 B RAM |
-| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V21.0: 443,021 B |
-| Host unit tests: `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (104 checks: words that set the face, voice commands, ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (10 games x 12 x 1,500 frames) | ✅ all pass |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V21.1: 1,606,091 B flash (51 %), 71,104 B RAM |
+| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V21.0: 443,021 B (unchanged in V21.1) |
+| Host unit tests: `tests/body_test.cpp` (reading reply bodies with a fake server: chunked pieces 7 s apart, never 100 ms without a pause; it reports the old core reader as a busy-wait), `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (104 checks: words that set the face, voice commands, ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (10 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), hands-free listening (V20.0), XO, driving |
+
+## V21.1: no more restarts while talking, R3 restarts the screen, crash report
+
+**What was wrong in V21.0:** the screen said `Restarted: watchdog (something hung)` each time you
+talked. The gateway sent the reply voice in pieces (chunked transfer encoding), making the second
+piece only after sending the first. While the ESP32 HTTP client waits for the next piece it
+spins without a pause (`Stream::timedRead` in the Arduino core). The network task runs on core 0,
+so core 0 never rested; when the second piece took 5 s, the task watchdog restarted the board.
+Gateway 0.8.0 made answers longer (two voice pieces), so it happened on almost every answer.
+The restarts also made BMO show "offline" then "online", and broke the controller connection.
+
+- **Gateway 0.8.2 (live now, helps V21.0 too):** the voice is sent as one body with a
+  `Content-Length`, never chunked. BMO plays the voice only once all of it has arrived, so this
+  costs no time. Checked live: a 53-word answer, 812,144 bytes, `Content-Length` and no
+  `Transfer-Encoding`, 3.0 s.
+- **Firmware: BMO reads every reply itself** (`HttpBody.h`): every wait sleeps 2 ms, and a long
+  download rests 1 ms every 100 ms. It reads `Content-Length`, chunked and until-closed bodies, so
+  a gateway that streams again cannot restart BMO. `tests/body_test.cpp` checks it with a fake
+  server (and shows the core's own reader busy-waiting).
+- **Crash report:** after a crash or watchdog restart, BMO reads the crash record the system saves
+  in the `coredump` part of the flash (only the system writes it). The screen says, for example,
+  `Restarted: watchdog (something hung) (2x) in BMO-net, downloading the voice`. The Serial
+  Monitor prints the reason, the task and the backtrace (`LAST CRASH: ...`): send me those lines.
+  `STATUS` repeats it. After each network job, Serial prints how much of its stack was never used.
+- **Controller R3 (click the right stick):** a quick press starts the screen again (for a
+  frozen, white or striped picture). **Hold R3 for 3 s:** BMO restarts completely, like the reset
+  button (wheels, sound and microphone stop first; settings are kept). It works on every page,
+  also while BMO talks. R3 and not L3: the left stick drives and moves in menus, so it gets clicked
+  by accident far more often. Serial `RESTART` does the same as holding R3.
+- Talking right after power-on, before Wi-Fi has connected, now says "Connecting to Wi-Fi... say it
+  again in a moment" instead of an offline answer.
+
+Not tested on the robot yet. Test: say "tell me how volcanoes work" three times; BMO should answer
+each time with no `Restarted:` message. Press R3 once (screen redraws), then hold R3 3 s (BMO
+restarts and says `last restart: software restart`, not a crash).
 
 ## V21.0: smarter AI, moving mouth, 10 games, photo gallery, offline answers
 
@@ -412,7 +447,7 @@ values when quiet and when talking.
 
 ## Serial commands
 
-`STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
+`STATUS HELP WIFI HEALTH RESTART` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..10 [EASY|HARD]` (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·
@@ -430,6 +465,7 @@ values when quiet and when talking.
 | `Audio.h` | speaker (any rate), microphone, end of speech |
 | `Buttons.h` | button task |
 | `BMO_Network.h` | Wi-Fi, gateway, camera, diagnostics (background task) |
+| `HttpBody.h` | reading reply bodies without busy-waiting (`tests/body_test.cpp`) |
 | `Controller.h` | Xbox controllers (Bluetooth task), motors and driving rules |
 | `Games.h`, `GamesBoard.h`, `GamesArcade.h`, `BoardLogic.h` | the 10 games |
 | `Gallery.h` | photos saved on BMO's flash |

@@ -32,6 +32,14 @@ struct NetResult {
 
 static QueueHandle_t netResults = nullptr;
 static std::atomic<bool> netBusy{false}, netCancelled{false};
+
+// What the network task is doing, kept in RTC memory: after a crash or watchdog restart BMO
+// says what it was doing (with the crash record, BMO.ino).
+enum NetStage : uint8_t { NS_IDLE, NS_ASK, NS_ANSWER, NS_VOICE, NS_CAMERA, NS_CHECK, NS_COUNT };
+RTC_NOINIT_ATTR static uint8_t netStageNow;
+static const char* const kNetStage[NS_COUNT] = {"", "sending what you said", "reading the answer", "downloading the voice",
+                                                 "talking to the camera", "checking the gateway"};
+static void netStage(NetStage s) { netStageNow = s; }
 static String conversationContext;  // main loop only
 static uint32_t netCooldownUntil = 0;
 
@@ -42,35 +50,7 @@ static void freeResult(NetResult* r) {
   delete r;
 }
 
-// Collects an HTTP body into PSRAM, up to a limit; stops when the job is cancelled.
-class BoundedSink : public Stream {
- public:
-  uint8_t* bytes = nullptr;
-  size_t used = 0, cap;
-  bool overflow = false;
-  explicit BoundedSink(size_t c) : cap(c) { bytes = (uint8_t*)heap_caps_malloc(c, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
-  ~BoundedSink() { if (bytes) heap_caps_free(bytes); }
-  size_t write(uint8_t b) override { return write(&b, 1); }
-  size_t write(const uint8_t* b, size_t n) override {
-    if (!bytes || netCancelled || n > cap - used) {
-      overflow = true;
-      return 0;
-    }
-    memcpy(bytes + used, b, n);
-    used += n;
-    return n;
-  }
-  uint8_t* take() {  // hand the buffer over, shrunk to what was used
-    uint8_t* p = bytes;
-    bytes = nullptr;
-    uint8_t* q = p && used ? (uint8_t*)heap_caps_realloc(p, used, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
-    return q ? q : p;
-  }
-  int available() override { return 0; }
-  int read() override { return -1; }
-  int peek() override { return -1; }
-  void flush() override {}
-};
+#include "HttpBody.h"  // BoundedSink and readBody(): reading replies without busy-waiting
 
 // ---------------------------------------------------------------- Wi-Fi
 static bool wifiWasUp = false;
@@ -109,6 +89,8 @@ static bool beginGateway(HTTPClient& h, WiFiClientSecure& tls, const String& pat
   h.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   h.setReuse(false);
   if (!h.begin(tls, trimSlash(BMO_GATEWAY) + path)) return false;
+  static const char* keys[] = {"Content-Type", "Transfer-Encoding"};  // read by fetchAudio / readBody
+  h.collectHeaders(keys, 2);
   h.addHeader("Authorization", String("Bearer ") + BMO_DEVICE_TOKEN);
   h.addHeader("X-Robot-Fw", BMO_VERSION);
   return true;
@@ -118,7 +100,9 @@ static String httpProblem(int status, HTTPClient* h = nullptr) {  // h: read the
   String c;
   if (h && h->getSize() > 0 && h->getSize() <= 512) {
     JsonDocument d;
-    if (!deserializeJson(d, h->getString()) && d["error"].is<const char*>()) c = " (" + String((const char*)d["error"]) + ")";
+    BoundedSink raw(512);
+    if (readBody(*h, raw, 5000) > 0 && !deserializeJson(d, raw.bytes, raw.used) && d["error"].is<const char*>())
+      c = " (" + String((const char*)d["error"]) + ")";
   }
   if (status == 401 || status == 403) return "Token rejected: check BMO_DEVICE_TOKEN" + c;
   if (status == 415 || status == 400) return "Gateway refused the request" + c;
@@ -153,9 +137,9 @@ static bool postJson(const char* path, JsonDocument& body, BoundedSink& out, Net
     h.end();
     return false;
   }
-  h.writeToStream(&out);
+  int got = readBody(h, out, timeoutMs);
   h.end();
-  return !out.overflow && out.used;
+  return got > 0;
 }
 
 // ---------------------------------------------------------------- camera (LAN only, HTTP)
@@ -166,8 +150,8 @@ static int cameraCall(HTTPClient& h, WiFiClient& c, const char* path, bool post)
   h.setTimeout(8000);
   if (!h.begin(c, trimSlash(BMO_CAMERA_URL) + path)) return -1000;
   h.addHeader("X-BMO-Camera-Key", BMO_CAMERA_PASSWORD);
-  static const char* keys[] = {"X-Photo-Size", "X-Photo-From"};  // sent by camera V21 and later
-  h.collectHeaders(keys, 2);
+  static const char* keys[] = {"X-Photo-Size", "X-Photo-From", "Transfer-Encoding"};  // camera V21 and later
+  h.collectHeaders(keys, 3);
   return post ? h.POST("") : h.GET();
 }
 
@@ -175,6 +159,7 @@ static int cameraCall(HTTPClient& h, WiFiClient& c, const char* path, bool post)
 static void capturePhoto(NetResult& r) {
   if (!cameraConfigured()) return (void)(r.error = "Camera not set: BMO_CAMERA_URL / BMO_CAMERA_PASSWORD");
   if (WiFi.status() != WL_CONNECTED) return (void)(r.error = "Wi-Fi offline");
+  netStage(NS_CAMERA);
   {
     WiFiClient c;
     HTTPClient h;
@@ -202,7 +187,7 @@ static void capturePhoto(NetResult& r) {
       if (size <= 0) size = h.getSize();  // an older camera: the whole photo every time
       if (total < 0 || size != total) total = size;
       if (!h.hasHeader("X-Photo-From") || h.header("X-Photo-From").toInt() != (int)before) jpg.used = 0;  // it starts again
-      h.writeToStream(&jpg);
+      readBody(h, jpg, 8000);
     }
     h.end();
     bool whole = total > 4 && !jpg.overflow && (int)jpg.used == total && jpg.bytes[0] == 0xFF && jpg.bytes[1] == 0xD8;
@@ -229,14 +214,13 @@ static String freeRam() {  // internal RAM: a TLS connection needs about 40 KB o
 // The reply's voice: GET audio/L16 (24 kHz mono) from the gateway. A connection that cannot be
 // opened (on the robot: "connection refused" right after a good answer) is tried once more.
 static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
+  netStage(NS_VOICE);
   WiFiClientSecure tls;
   HTTPClient a;
   int s = 0;
   uint32_t t0 = millis();
   for (int attempt = 1; attempt <= 2; attempt++) {
-    if (!beginGateway(a, tls, path, 20000)) return (void)(r.error = "Voice request failed to start");
-    const char* keys[] = {"Content-Type"};
-    a.collectHeaders(keys, 1);
+    if (!beginGateway(a, tls, path, 30000)) return (void)(r.error = "Voice request failed to start");
     s = a.GET();
     if (s != HTTPC_ERROR_CONNECTION_REFUSED || netCancelled) break;
     char why[96] = "";
@@ -257,7 +241,7 @@ static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
     return a.end();
   }
   BoundedSink audio(3 * 1024 * 1024);  // ~60 s at 24 kHz
-  int got = a.writeToStream(&audio);
+  int got = readBody(a, audio, 20000);
   a.end();
   if (netCancelled) return;
   if (got < 0 || audio.overflow || audio.used < 2) return (void)(r.error = audio.overflow ? "Voice answer too long" : "Voice download failed");
@@ -285,6 +269,7 @@ static void runTurn(const NetRequest& q, NetResult& r) {
   bool text = q.job == NetJob::TextTurn;
   String path, warning;
   uint32_t rate = 24000;
+  netStage(NS_ASK);
   {  // the question and the reply live only in this block: their memory is free again before the
      // voice download, which needs a second TLS connection (~40 KB of internal RAM)
     BoundedSink json(48 * 1024);
@@ -315,9 +300,10 @@ static void runTurn(const NetRequest& q, NetResult& r) {
         r.rateLimited = status == 429;
         return h.end();
       }
-      int got = h.writeToStream(&json);
+      netStage(NS_ANSWER);
+      int got = readBody(h, json, 30000);
       h.end();
-      if (got < 0 || json.overflow || !json.used) return (void)(r.error = "AI reply could not be read");
+      if (got <= 0) return (void)(r.error = "AI reply could not be read");
     }
     if (netCancelled) return;
     JsonDocument doc;
@@ -360,6 +346,7 @@ static void runTurn(const NetRequest& q, NetResult& r) {
 // which is played on BMO's speaker (one command checks gateway, download and speaker).
 static void runSpeechTest(const NetRequest& q, NetResult& r) {
   if (!gatewayReady(r)) return;
+  netStage(NS_CHECK);
   JsonDocument req, filter, doc;
   req["lang"] = q.text;
   req["audio"] = true;
@@ -402,11 +389,13 @@ static void runSpeechTest(const NetRequest& q, NetResult& r) {
 static void runHealth(NetResult& r) {
   if (WiFi.status() != WL_CONNECTED) return (void)(r.error = "Wi-Fi offline");
   if (time(nullptr) < 1700000000) return (void)(r.error = "Clock not set yet (NTP): try again in a moment");
+  netStage(NS_CHECK);
   WiFiClientSecure tls;
   HTTPClient h;
   if (!beginGateway(h, tls, "/healthz", 10000)) return (void)(r.error = "Gateway URL invalid");
   int s = h.GET();
-  String body = (s > 0 && h.getSize() < 4096) ? h.getString() : "";
+  BoundedSink raw(4096);
+  String body = s > 0 && readBody(h, raw, 10000) > 0 ? String((const char*)raw.bytes, raw.used) : String();
   h.end();
   Serial.printf("GATEWAY HTTP %d %s\n", s, body.c_str());
   if (s < 0) return (void)(r.error = httpProblem(s));
@@ -425,6 +414,8 @@ static void netWorker(void* arg) {
   else if (q->job == NetJob::SpeechTest) runSpeechTest(*q, *r);
   else runHealth(*r);
   delete q;
+  netStage(NS_IDLE);
+  Serial.printf("NET: done | stack never used: %u bytes | RAM %s\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr), freeRam().c_str());
   if (xQueueSend(netResults, &r, pdMS_TO_TICKS(3000)) != pdTRUE) {
     freeResult(r);
     netBusy = false;

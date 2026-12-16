@@ -455,6 +455,7 @@ static void handleMicEnd() {
     micHandsFree = false;
     if (micEnd == MicEnd::Failed || micCount < MIC_MIN_SAMPLES || vad.voicedBlocks < 10)
       Serial.printf("HANDS-FREE: a short sound, not sent (%d blocks of speech)\n", vad.voicedBlocks);
+    else if (WiFi.status() != WL_CONNECTED && millis() < 30000) uiMessage("Connecting to Wi-Fi... say it again in a moment");
     else if (!online()) offlineReply();
     else startJob(NetJob::VoiceTurn, "", "Thinking...", kAiBusy);
   } else if (micEcho) {
@@ -680,6 +681,39 @@ static void pollPads() {
   }
 }
 
+// Restart all of BMO (the R3 button held, or RESTART on Serial): wheels, sound, microphone and the
+// network job stop first, then the chip restarts like the reset button. Settings are kept.
+static void restartBmo(const char* why) {
+  stopAll();
+  Serial.printf("RESTARTING BMO (%s)\n", why);
+  if (screenReady) uiMessage("Restarting BMO..."), flushMessage();
+  Serial.flush();
+  delay(300);  // the motor task has written zero to the wheels by now
+  ESP.restart();
+}
+
+// R3 (click the right stick): a quick press starts the screen again (a frozen or striped picture);
+// held for 3 s it restarts all of BMO. Checked in every loop, also while BMO talks or listens.
+// R3 and not L3: the left stick drives and moves in menus, so it is clicked by accident far more.
+static uint32_t r3Since = 0;
+static bool r3Held = false;
+static void padResetButton() {
+  bool down = padLive().buttons & PR3;
+  if (!down) {
+    if (r3Since && !r3Held) {  // a quick press, now released
+      stopAll();
+      pauseGame();
+      bool ok = restartScreen();
+      Serial.printf("R3: SCREEN RESTART %s\n", ok ? "ok" : "FAILED");
+      uiMessage(ok ? "Screen restarted. Hold R3 for 3 s to restart BMO." : "Screen restart failed");
+    }
+    r3Since = 0, r3Held = false;
+    return;
+  }
+  if (!r3Since) r3Since = millis() | 1;
+  else if (!r3Held && millis() - r3Since >= 3000) r3Held = true, restartBmo("R3 held for 3 s");
+}
+
 static void handleButtons() {
   for (int b; (b = nextButton()) >= 0;) {
     lastInputAt = millis();
@@ -708,9 +742,9 @@ static void printStatus() {
                 screenReady, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
   Serial.printf("muted=%d listening=%d net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d\n", muted, micActive, (bool)netBusy,
                 WiFi.status() == WL_CONNECTED, WiFi.localIP().toString().c_str(), page, game, driveArmed);
-  Serial.printf("lang=%s arabicVoice=%s volume=%d%% speed=%d%% autoreset=%ds | last restart: %s (%u unexpected) | up %lus\n",
+  Serial.printf("lang=%s arabicVoice=%s volume=%d%% speed=%d%% autoreset=%ds | last restart: %s %s(%u unexpected) | up %lus\n",
                 langName(cfg.lang), arVoiceName(cfg.arVoice), cfg.volume, cfg.driveSpeed, cfg.autoReset, restartWhy,
-                (unsigned)restartCount, (unsigned long)(millis() / 1000));
+                crashWhere.length() ? (crashWhere + " ").c_str() : "", (unsigned)restartCount, (unsigned long)(millis() / 1000));
   Serial.printf("config: wifi=%s token=%s camera=%s motors=%s\n", BMO_WIFI_SSID[0] ? "set" : "MISSING", BMO_DEVICE_TOKEN[0] ? "set" : "MISSING",
                 cameraConfigured() ? "set" : "not set", BMO_MOTOR_TEST_ENABLED ? "enabled" : "disabled");
   rangeReport();
@@ -719,7 +753,7 @@ static void printStatus() {
 
 static void printHelp() {
   Serial.println(
-      "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
+      "STATUS HELP WIFI HEALTH RESTART | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..10 (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) [EASY|HARD]\n"
       "UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
@@ -824,6 +858,8 @@ static void command(String cmd) {
   } else if (is("UP") || is("DOWN") || is("LEFT") || is("RIGHT") || is("A") || is("B") || is("X") || is("Y") || is("PAUSE")) {
     uiInput(is("RIGHT") ? 1 : is("LEFT") ? -1 : 0, is("DOWN") ? 1 : is("UP") ? -1 : 0,
             is("A") ? PA : is("B") ? PB : is("X") ? PX : is("Y") ? PY : is("PAUSE") ? PMENU : 0);
+  } else if (is("RESTART")) {
+    restartBmo("Serial command");
   } else if (is("SCREEN")) {
     stopAll();
     Serial.printf("SCREEN RESTART %s\n", restartScreen() ? "ok" : "FAILED");
