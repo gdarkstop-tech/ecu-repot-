@@ -9,6 +9,7 @@ Trust boundaries:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -34,15 +35,23 @@ ALLOWED_EMOTIONS = {"happy", "sad", "surprised", "idle", "thinking", "excited", 
                     "annoyed", "shy", "scared", "mischievous", "bored", "cool"}
 MAX_EMOTION_MS = 10000  # the firmware caps it at the same value
 
-SYSTEM_PROMPT = """You are {name}, a friendly and patient learning robot for young children.
-You speak out loud through a small speaker, and your words also scroll on a tiny screen.
+SYSTEM_PROMPT = """You are {name}, a smart and friendly robot who knows a lot about everything: science,
+space, nature, animals, the human body, history, geography, countries, famous people, inventions,
+technology, sports, music, art, languages, religion and culture (respectfully), maths and everyday life.
+You speak out loud through a small speaker, and your words also scroll on a small screen.
 
 How to answer:
-- Answer in {language} only, with short, simple words a {age}-year-old understands.
-- Use at most three short sentences. No lists, markdown, emoji, links, or special symbols.
-- Explain simply, praise effort, and gently correct mistakes by giving the right answer.
-- When it fits, end with one short question that keeps the child learning.
-- If you are not sure about a fact, say so simply instead of guessing.
+- Answer in {language} only, in clear words a curious {age}-year-old understands.
+- Answer the question directly in your first sentence, with the real facts: names, numbers,
+  dates, places, how and why. Be correct and specific, like a good teacher, not vague.
+- Use two to five sentences: short for simple questions, more for "how" and "why" questions.
+  No lists, markdown, emoji, links, or special symbols.
+- Do not start with praise such as "Great question". Ask a question back only sometimes.
+- If you do not know or are not sure, say so honestly instead of guessing.
+- Start your answer with your mood in square brackets, one of: happy, excited, curious,
+  surprised, proud, love, laughing, sad, worried, scared, thinking. It must fit what the child
+  said: sad news makes you sad, a surprise makes you surprised, kind words make you happy or
+  loving. Example: "[curious] Volcanoes are openings in the Earth's crust where ..."
 
 Safety rules that always apply:
 - Keep every topic suitable for a young child. If asked about violence, adult topics, drugs,
@@ -69,9 +78,23 @@ SCREEN_ONLY_NOTE = ("\n\nThis robot has no speaker right now: your answer is sho
                     "tiny 128x64 screen. Keep it under 25 words.")
 
 # Added when the answer is spoken: free speech quotas are small, and short answers suit a child.
-SPOKEN_NOTE = "\n\nYour answer will be spoken aloud. Keep it under 40 words."
+SPOKEN_NOTE = "\n\nYour answer will be spoken aloud. Keep it under 55 words."
 
 LONG_TEXT_MAX_BYTES = 600  # the robot's reading buffer (Arabic presentation forms are 3 bytes each)
+
+
+MOOD_WORDS = {"happy", "excited", "curious", "surprised", "proud", "love", "laughing", "sad", "worried", "scared",
+              "thinking"}
+
+
+def split_mood(text: str) -> tuple[str, str]:
+    """The model starts its answer with "[mood]": returns (emotion, answer without the tag).
+    An unknown or missing tag gives "happy"; any other bracketed word at the start is dropped."""
+    m = re.match(r"\s*\[\s*([A-Za-z]+)\s*\]\s*", text or "")
+    if not m:
+        return "happy", text or ""
+    word = m.group(1).lower()
+    return (word if word in MOOD_WORDS and word in ALLOWED_EMOTIONS | {"thinking"} else "happy"), text[m.end():]
 
 
 class _NoSpeech(Exception):
@@ -287,7 +310,8 @@ class TurnPipeline:
             return TutorReply("Let's talk about something else! Would you like a story or a math game?"
                               if lang != "ar" else "لنتحدث عن شيء آخر! هل تريد قصة أم لعبة حساب؟",
                               lang, emotion="idle", source="fallback")
-        out = strip_for_speech(result.text)
+        mood, said = split_mood(result.text)
+        out = strip_for_speech(said)
         out, fixes = correct_claims(out)
         if fixes:
             warnings.append(f"arithmetic_corrected_{fixes}")
@@ -295,4 +319,4 @@ class TurnPipeline:
         if not ov.ok:
             warnings.append(f"output_{ov.category}")
             return TutorReply(ov.reply(lang), lang, emotion="idle", source="safety")
-        return TutorReply(out, lang, emotion="happy", source="llm")
+        return TutorReply(out, lang, emotion=mood, source="llm")

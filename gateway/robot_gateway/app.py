@@ -161,7 +161,7 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
     def robot_prefs(x_robot_lang: str | None, x_robot_age: str | None) -> tuple[str, int]:
         lang = (x_robot_lang or "auto").lower()
         lang = lang if lang in ("en", "ar") else "auto"
-        age = int(x_robot_age) if x_robot_age and x_robot_age.isdigit() else 6
+        age = int(x_robot_age) if x_robot_age and x_robot_age.isdigit() else 10
         return lang, age
 
     def run_or_502(fn, *args):
