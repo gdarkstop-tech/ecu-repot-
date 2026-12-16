@@ -1,11 +1,29 @@
 #pragma once
-// Three games against BMO with one controller: XO, 4 in a Row, Ping Pong (dark background).
-// A frame sends only what changed (at 1 MHz every pixel costs ~24 us).
+// Games against BMO with one controller (dark background). A frame sends only what changed (at
+// 1 MHz every pixel costs ~24 us): every game keeps, per square, a code of what is on the screen
+// and redraws a square only when its code changes. Turn-based games never pause.
+//   XO, 4 in a Row, Ping Pong: this file. Chess, Reversi: GamesBoard.h.
+//   Snake, Breakout, Memory, Puzzle 15, Math Quiz: GamesArcade.h.
 #include "BoardLogic.h"
 
-enum : int { G_XO = 1, G_CONNECT4 = 3, G_PONG = 4 };
-static const int GAME_COUNT = 3, kGames[GAME_COUNT] = {G_XO, G_CONNECT4, G_PONG};  // menu order
-static const char* gameName(int g) { return g == G_XO ? "XO" : g == G_CONNECT4 ? "4 in a Row" : "Ping Pong"; }
+enum : int { G_XO = 1, G_CHESS = 2, G_CONNECT4 = 3, G_PONG = 4, G_SNAKE = 5, G_MEMORY = 6, G_REVERSI = 7, G_BREAKOUT = 8, G_MATH = 9, G_PUZZLE = 10 };
+static const int GAME_COUNT = 10;
+static const int kGames[GAME_COUNT] = {G_XO, G_CONNECT4, G_PONG, G_CHESS, G_REVERSI, G_SNAKE, G_BREAKOUT, G_MEMORY, G_PUZZLE, G_MATH};  // menu order
+static const char* gameName(int g) {
+  switch (g) {
+    case G_XO: return "XO";
+    case G_CHESS: return "Chess";
+    case G_CONNECT4: return "4 in a Row";
+    case G_PONG: return "Ping Pong";
+    case G_SNAKE: return "Snake";
+    case G_MEMORY: return "Memory";
+    case G_REVERSI: return "Reversi";
+    case G_BREAKOUT: return "Breakout";
+    case G_MATH: return "Math Quiz";
+    default: return "Puzzle 15";
+  }
+}
+static bool realTime(int g) { return g == G_PONG || g == G_SNAKE || g == G_BREAKOUT; }  // only these pause
 
 static int game = -1, levelChoice = 1, cursor = 0, player = 1, winner = 0, scoreA = 0, scoreB = 0;
 static bool paused = false, gameDirty = false, gameFull = false, pongServe = false;
@@ -13,27 +31,37 @@ static uint32_t gameTick = 0, moveAt = 0;
 static uint8_t board[42] = {};
 static int ballX, ballY, ballDX, ballDY, paddle[2];
 
-static void finishGame(int w) {  // 1 you, 2 BMO, 3 draw
+static uint16_t c565(int r, int g, int b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
+
+struct GameView {  // what is on the screen now
+  int16_t cache[400];  // per square: the code of what is drawn (-999 = unknown)
+  String header;
+  TextSlot stat, text[6];
+  int ballX = -100, ballY = -100, paddle[2] = {-100, -100}, cursorFrame = -1;
+  bool overlay = false;
+};
+static GameView view;
+
+static void finishGame(int w) {  // 1 you, 2 BMO (or "game over"), 3 draw
   if (!winner) winner = w;
   gameDirty = true;
 }
-
-static void resetGame(int g, int lvl) {
-  game = g;
-  levelChoice = lvl;
-  cursor = winner = scoreA = scoreB = 0;
-  player = 1;
-  paused = pongServe = false;
-  gameTick = moveAt = millis();
-  memset(board, 0, sizeof(board));
-  ballX = 240;
-  ballY = 173;
-  ballDX = 4;
-  ballDY = 3;
-  paddle[0] = paddle[1] = 173;
-  gameFull = gameDirty = true;
+static void boxFrame(int x, int y, int w, int h, uint16_t color) {  // a 3-pixel frame around a box
+  for (int k = 1; k <= 3; k++) G->drawRect(x - k, y - k, w + 2 * k, h + 2 * k, color);
 }
+static void slotAt(TextSlot& t, int x, int y, int size, const String& s, uint16_t c, uint16_t bg) {  // text that may move
+  if (t.x != x || t.y != y || t.size != size) {
+    t.erase(bg);
+    t.place(x, y, size);
+  }
+  t.set(s, c, bg);
+}
+static bool boxesMeet(int x, int y, int w, int h, int x2, int y2, int w2, int h2) { return x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h; }
 
+#include "GamesBoard.h"
+#include "GamesArcade.h"
+
+// ---------------------------------------------------------------- XO, 4 in a Row, Ping Pong
 static int dropRow(int col) {
   for (int y = 5; y >= 0; y--)
     if (!board[y * 7 + col]) return y * 7 + col;
@@ -47,56 +75,39 @@ static void place(int i, int p) {  // a move in XO or 4 in a Row, then the other
   else player = 3 - p;
 }
 
-static void gameMove(int dx, int dy, bool a) {  // a D-pad / stick direction, A
-  if (game < 0 || paused) return;
-  if (winner) {
-    if (a) resetGame(game, levelChoice);
-    return;
-  }
-  if (game == G_PONG || player == 2) return;  // Ping Pong uses the stick; player 2 is BMO
-  int cols = game == G_XO ? 3 : 7, rows = game == G_XO ? 3 : 1;
-  if (dx || dy) cursor = ((cursor / cols + dy + rows) % rows) * cols + (cursor % cols + dx + cols) % cols;
-  if (a && game == G_XO && !board[cursor]) place(cursor, 1);
-  if (a && game == G_CONNECT4 && dropRow(cursor) >= 0) place(dropRow(cursor), 1);
-  gameDirty = true;
-}
-
-static void botMove() {  // BMO's turn in XO and 4 in a Row
-  if (game < 0 || player != 2 || winner || paused || millis() - moveAt < 250) return;
+static void xoBot() {
   int best = -10000, choice = -1;
-  if (game == G_XO) {
-    for (int i = 0; i < 9; i++) {
-      if (board[i]) continue;
-      board[i] = 2;
-      int s = levelChoice == 0 ? random(9) : -xoSearch(board, 1, levelChoice == 2 ? 9 : 2);
-      board[i] = 0;
-      if (s > best) best = s, choice = i;
-    }
-  } else if (game == G_CONNECT4) {
-    for (int c = 0; c < 7; c++) {
-      int i = dropRow(c);
-      if (i < 0) continue;
-      board[i] = 2;
-      int s = lineWinner(board, 7, 6, 4) == 2 ? 1000 : 10 - abs(3 - c);
-      for (int j = 0; s < 1000 && levelChoice > 0 && j < 7; j++) {  // block your winning drops
-        int q = dropRow(j);
-        if (q < 0) continue;
-        board[q] = 1;
-        if (lineWinner(board, 7, 6, 4) == 1) s -= 100;
-        board[q] = 0;
-      }
-      board[i] = 0;
-      if (s > best) best = s, choice = i;
-    }
-  } else {
-    return;
+  for (int i = 0; i < 9; i++) {
+    if (board[i]) continue;
+    board[i] = 2;
+    int s = levelChoice == 0 ? random(9) : -xoSearch(board, 1, levelChoice == 2 ? 9 : 2);
+    board[i] = 0;
+    if (s > best) best = s, choice = i;
   }
   if (choice >= 0) place(choice, 2);
-  gameDirty = true;
 }
 
-static void realGame(const PadState& p, uint16_t pressed) {  // Ping Pong: left stick vs BMO
-  if (game != G_PONG || winner || paused) return;
+static void connect4Bot() {
+  int best = -10000, choice = -1;
+  for (int c = 0; c < 7; c++) {
+    int i = dropRow(c);
+    if (i < 0) continue;
+    board[i] = 2;
+    int s = lineWinner(board, 7, 6, 4) == 2 ? 1000 : 10 - abs(3 - c);
+    for (int j = 0; s < 1000 && levelChoice > 0 && j < 7; j++) {  // block your winning drops
+      int q = dropRow(j);
+      if (q < 0) continue;
+      board[q] = 1;
+      if (lineWinner(board, 7, 6, 4) == 1) s -= 100;
+      board[q] = 0;
+    }
+    board[i] = 0;
+    if (s > best) best = s, choice = i;
+  }
+  if (choice >= 0) place(choice, 2);
+}
+
+static void pongTick(const PadState& p, uint16_t pressed) {  // Ping Pong: left stick vs BMO
   if (pressed & PA) pongServe = true;
   if (!pongServe || millis() - gameTick < 90) return;
   gameTick = millis();
@@ -121,40 +132,9 @@ static void realGame(const PadState& p, uint16_t pressed) {  // Ping Pong: left 
   gameDirty = true;
 }
 
-// ---------------------------------------------------------------- drawing
-struct GameView {  // what is on the screen now
-  int cellCache[42];
-  String header;
-  TextSlot stat;
-  int ballX = -100, ballY = -100, paddle[2] = {-100, -100}, cursorFrame = -1;
-};
-static GameView view;
+static void xoFrame(int i, uint16_t color) { boxFrame(126 + i % 3 * 76, 57 + i / 3 * 76, 70, 70, color); }  // XO cursor
 
-static void xoFrame(int i, uint16_t color) {  // XO cursor: a 3-pixel frame around the square
-  for (int k = 1; k <= 3; k++) G->drawRect(126 + i % 3 * 76 - k, 57 + i / 3 * 76 - k, 70 + 2 * k, 70 + 2 * k, color);
-}
-
-static void drawGame() {  // through G: the screen, or the off-screen copy for the repair
-  if (!screenReady || game < 0 || !gameDirty) return;
-  gameDirty = false;
-  if (gameFull) {
-    if (G == &tft) fillRows(BG);
-    else G->fillScreen(BG);
-    gameFull = false;
-    view = GameView{};
-    for (int& c : view.cellCache) c = -999;
-    view.stat.place(8, 26, 2);
-  }
-  String stat = game == G_PONG ? String(scoreA) + " : " + String(scoreB) + (!pongServe ? "  A: serve" : "") : "Turn: P" + String(player);
-  if (stat != view.header) {
-    if (!view.header.length()) {
-      label(8, 5, gameName(game), 2, MINT);
-      label(348, 5, "B: menu", 2);
-    }
-    view.stat.set(stat, WHITE, BG);
-    view.header = stat;
-  }
-  int* cache = view.cellCache;
+static void drawClassic(int16_t* cache) {
   if (game == G_XO) {
     for (int i = 0; i < 9; i++) {
       if (cache[i] == board[i]) continue;
@@ -190,10 +170,167 @@ static void drawGame() {  // through G: the screen, or the off-screen copy for t
     view.ballX = ballX;
     view.ballY = ballY;
   }
-  if (winner || paused) {
-    G->fillRect(48, 137, 384, 48, INK);
-    label(60, 150, winner ? (winner == 3 ? "Draw! A: replay" : "P" + String(winner) + " wins! A: replay") : "Paused - Menu to resume", 2, YELLOW);
+}
+
+// ---------------------------------------------------------------- one entry per action
+static void resetGame(int g, int lvl) {
+  game = g;
+  levelChoice = lvl;
+  cursor = winner = scoreA = scoreB = 0;
+  player = 1;
+  paused = pongServe = false;
+  gameTick = moveAt = millis();
+  memset(board, 0, sizeof(board));
+  ballX = 240;
+  ballY = 173;
+  ballDX = 4;
+  ballDY = 3;
+  paddle[0] = paddle[1] = 173;
+  if (g == G_CHESS) chessReset();
+  if (g == G_REVERSI) reversiReset();
+  if (g == G_SNAKE) snakeReset();
+  if (g == G_BREAKOUT) breakoutReset();
+  if (g == G_MEMORY) memoryReset();
+  if (g == G_PUZZLE) puzzleReset();
+  if (g == G_MATH) mathReset();
+  gameFull = gameDirty = true;
+}
+
+static void gameMove(int dx, int dy, bool a) {  // a D-pad / stick direction, A
+  if (game < 0 || paused) return;
+  if (winner) {
+    if (a) {  // play again: only what changed is drawn (no 4 s full-screen fill)
+      resetGame(game, levelChoice);
+      gameFull = false;
+    }
+    return;
   }
+  if (game == G_SNAKE) return snakeTurn(dx, dy);
+  if (game == G_PUZZLE) return puzzleSlide(dx, dy);
+  if (realTime(game) || player == 2) return;  // the stick drives the real-time games; player 2 is BMO
+  gameDirty = true;
+  if (game == G_CHESS) return chessInput(dx, dy, a);
+  if (game == G_REVERSI) return reversiInput(dx, dy, a);
+  if (game == G_MEMORY) return memoryInput(dx, dy, a);
+  if (game == G_MATH) return mathInput(dx, dy, a);
+  int cols = game == G_XO ? 3 : 7, rows = game == G_XO ? 3 : 1;
+  if (dx || dy) cursor = ((cursor / cols + dy + rows) % rows) * cols + (cursor % cols + dx + cols) % cols;
+  if (a && game == G_XO && !board[cursor]) place(cursor, 1);
+  if (a && game == G_CONNECT4 && dropRow(cursor) >= 0) place(dropRow(cursor), 1);
+  moveAt = millis();
+}
+
+static void botMove() {  // BMO's turn, and the games' timers (called every loop while playing)
+  if (game < 0 || winner || paused) return;
+  if (game == G_MEMORY) return memoryTick();
+  if (game == G_MATH) return mathTick();
+  if (player != 2 || millis() - moveAt < 250) return;  // let your move show first
+  if (game == G_XO) xoBot();
+  else if (game == G_CONNECT4) connect4Bot();
+  else if (game == G_CHESS) chessBot();
+  else if (game == G_REVERSI) reversiBot();
+  else return;
+  gameDirty = true;
+}
+
+static void realGame(const PadState& p, uint16_t pressed) {  // the real-time games' ticks
+  if (game < 0 || winner || paused) return;
+  if (game == G_PONG) pongTick(p, pressed);
+  if (game == G_SNAKE) snakeTick(pressed);
+  if (game == G_BREAKOUT) breakoutTick(p, pressed);
+}
+
+static void pauseGame() {  // Stop, Menu, View: only a real-time game pauses
+  if (game >= 0 && realTime(game) && !winner) paused = gameDirty = true;
+}
+
+// ---------------------------------------------------------------- drawing
+static String gameStat() {
+  switch (game) {
+    case G_PONG: return String(scoreA) + " : " + String(scoreB) + (!pongServe ? "  A: serve" : "");
+    case G_CHESS: return chessStat();
+    case G_REVERSI: return reversiStat();
+    case G_SNAKE: return snakeStat();
+    case G_BREAKOUT: return breakoutStat();
+    case G_MEMORY: return memoryStat();
+    case G_PUZZLE: return puzzleStat();
+    case G_MATH: return mathStat();
+    default: return "Turn: P" + String(player);
+  }
+}
+
+static String overlayText() {
+  if (paused) return "Paused - A: continue";
+  switch (game) {
+    case G_SNAKE: return "Game over: " + String(scoreA) + " points  A";
+    case G_BREAKOUT: return winner == 1 ? "You cleared it! A: replay" : "Game over: " + String(scoreA) + "  A: replay";
+    case G_MEMORY: return "Done in " + String(scoreB) + " tries! A: again";
+    case G_PUZZLE: return "Solved in " + String(scoreB) + " moves! A";
+    case G_MATH: return "Score " + String(scoreA) + " / 10!  A: again";
+  }
+  if (winner == 3) return "Draw! A: replay";
+  if (game == G_CHESS || game == G_REVERSI) return winner == 1 ? "You win! A: replay" : "BMO wins! A: replay";
+  return "P" + String(winner) + " wins! A: replay";
+}
+
+// Where each square of the current game is (for the squares under the message box).
+static bool cellBox(int i, int& x, int& y, int& w, int& h) {
+  switch (game) {
+    case G_XO: x = 126 + i % 3 * 76, y = 57 + i / 3 * 76, w = h = 70; return i < 9;
+    case G_CONNECT4: x = 100 + i % 7 * 40, y = 56 + i / 7 * 40, w = 40, h = 46; return i < 42;
+    case G_CHESS:
+    case G_REVERSI: x = BOARD_X + i % 8 * BOARD_S, y = BOARD_Y + i / 8 * BOARD_S, w = h = BOARD_S; return i < 64;
+    case G_SNAKE: x = SNAKE_X + i % SNAKE_W * SNAKE_S, y = SNAKE_Y + i / SNAKE_W * SNAKE_S, w = h = SNAKE_S; return i < SNAKE_W * SNAKE_H;
+    case G_BREAKOUT: x = 8 + i % 8 * 58, y = 52 + i / 8 * 18, w = 56, h = 14; return i < 40;
+    case G_MEMORY: x = MEM_X + i % 4 * 78, y = 52 + i / 4 * 64, w = 70, h = 56; return i < 16;
+    case G_PUZZLE: x = 112 + i % 4 * 66, y = 50 + i / 4 * 66, w = h = 62; return i < 16;
+    case G_MATH: x = 40 + i % 2 * 210, y = 146 + i / 2 * 72, w = 190, h = 56; return i < 4;
+    default: return false;
+  }
+}
+
+static void drawGame() {  // through G: the screen, or the off-screen copy for the repair
+  if (!screenReady || game < 0 || !gameDirty) return;
+  gameDirty = false;
+  if (gameFull) {
+    if (G == &tft) fillRows(BG);
+    else G->fillScreen(BG);
+    gameFull = false;
+    view = GameView{};
+    for (int16_t& c : view.cache) c = -999;
+    view.stat.place(8, 26, 2);
+  }
+  bool overlay = winner || paused;
+  if (view.overlay && !overlay) {  // the message box goes: clear it and redraw what was under it
+    G->fillRect(48, 137, 384, 48, BG);
+    int x, y, w, h;
+    for (int i = 0; cellBox(i, x, y, w, h); i++)
+      if (boxesMeet(x - 3, y - 3, w + 6, h + 6, 48, 137, 384, 48)) view.cache[i] = -999;
+    if (game == G_XO && view.cursorFrame >= 0) xoFrame(view.cursorFrame, YELLOW);
+    arcadeUnderBox();
+  }
+  String stat = gameStat();
+  if (stat != view.header) {
+    if (!view.header.length()) {
+      label(8, 5, gameName(game), 2, MINT);
+      label(348, 5, "B: menu", 2);
+    }
+    view.stat.set(stat, WHITE, BG);
+    view.header = stat;
+  }
+  drawClassic(view.cache);
+  if (game == G_CHESS) drawChess(view.cache);
+  if (game == G_REVERSI) drawReversi(view.cache);
+  if (game == G_SNAKE) drawSnake(view.cache);
+  if (game == G_BREAKOUT) drawBreakout(view.cache);
+  if (game == G_MEMORY) drawMemory(view.cache);
+  if (game == G_PUZZLE) drawPuzzle(view.cache);
+  if (game == G_MATH) drawMath(view.cache);
+  if (overlay) {
+    G->fillRect(48, 137, 384, 48, INK);
+    label(60, 150, overlayText(), 2, YELLOW);
+  }
+  view.overlay = overlay;
 }
 
 // The whole game drawn into the off-screen canvas (screen repair); the screen's record is kept.

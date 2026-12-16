@@ -29,7 +29,9 @@ static int faceForEmotion(const String& e) {
 struct FaceLook {
   int f = -1;           // -1: nothing drawn
   bool closed = false;  // blinking
-  bool operator==(const FaceLook& o) const { return f == o.f && closed == o.closed; }
+  int talk = -1;        // speaking: the mouth open 0..3 with the voice (-1: the face's own mouth)
+  int cloud = 0;        // thinking: 0..3 bubbles of a thought cloud
+  bool operator==(const FaceLook& o) const { return f == o.f && closed == o.closed && talk == o.talk && cloud == o.cloud; }
   bool operator!=(const FaceLook& o) const { return !(*this == o); }
 };
 static FaceLook faceShown;
@@ -53,36 +55,70 @@ static void faceEyes(const FaceLook& k, bool erase) {  // erase = the same shape
   }
 }
 
-static void faceMouth(const FaceLook& k, bool erase) {  // mouth and cheeks
+static void faceMouth(const FaceLook& k, bool erase) {
   if (k.f < 0) return;
   const int f = k.f;
-  const uint16_t ink = erase ? MINT : INK, cheek = erase ? MINT : PINK;
+  const uint16_t ink = erase ? MINT : INK;
+  if (k.talk >= 0) {  // talking: small shapes, so a change takes ~40 ms between two sound refills
+    if (k.talk == 0) G->fillRoundRect(222, 225, 36, 6, 3, ink);
+    else G->fillEllipse(240, 228, 14 + k.talk * 3, 3 + k.talk * 3, ink);
+    return;
+  }
   if (f == 4 || f == 7 || f == 12 || f == 14 || f == 15 || f == 25) G->fillEllipse(240, 223, 27, f == 12 ? 12 : 18, ink);
   else if (f == 2 || f == 18 || f == 23 || f == 28 || f == 29)
     for (int i = -28; i <= 28; i += 2) G->fillCircle(240 + i, 231 - (28 - abs(i)) / 3, 3, ink);  // frown
   else if (f == 11 || f == 13 || f == 19) G->fillRoundRect(218, 223, 44, 6, 3, ink);                // flat
   else
     for (int i = -28; i <= 28; i += 2) G->fillCircle(240 + i, 216 + (28 - abs(i)) / 3, 3, ink);  // smile
-  if (f == 5 || f == 22 || f == 29) {
-    G->fillCircle(145, 174, 12, cheek);
-    G->fillCircle(335, 174, 12, cheek);
+}
+
+static void faceCheeks(const FaceLook& k, bool erase) {
+  if (k.f == 5 || k.f == 22 || k.f == 29) {
+    G->fillCircle(145, 174, 12, erase ? MINT : PINK);
+    G->fillCircle(335, 174, 12, erase ? MINT : PINK);
+  }
+}
+
+// Thinking: bubbles rise from BMO's head into a cloud (1: small, 2: bigger, 3: the cloud).
+static void faceCloud(int level, bool erase) {
+  uint16_t c = erase ? MINT : WHITE, dot = erase ? MINT : INK;
+  if (level >= 1) G->fillCircle(352, 96, 4, c);
+  if (level >= 2) G->fillCircle(372, 76, 7, c);
+  if (level >= 3) {
+    G->fillCircle(402, 56, 12, c);
+    G->fillCircle(424, 48, 16, c);
+    G->fillCircle(446, 56, 12, c);
+    G->fillRoundRect(398, 54, 52, 16, 8, c);
+    for (int i = 0; i < 3; i++) G->fillCircle(412 + i * 12, 56, 2, dot);
   }
 }
 
 static void faceShapes(const FaceLook& k, bool erase) {
   faceEyes(k, erase);
   faceMouth(k, erase);
+  faceCheeks(k, erase);
+  faceCloud(k.cloud, erase);
 }
 
-static void faceSet(const FaceLook& want) {
+static void faceSet(const FaceLook& want) {  // draws only the parts that change
   if (want == faceShown) return;
-  if (want.f == faceShown.f) {  // only blinking
-    faceEyes(faceShown, true);
-    faceEyes(want, false);
-  } else {
+  if (want.f != faceShown.f) {
     faceShapes(faceShown, true);
     faceShapes(want, false);
     faceTitle.set(want.f >= 0 ? faceNames[want.f] : "", INK, MINT);
+  } else {
+    if (want.closed != faceShown.closed) {
+      faceEyes(faceShown, true);
+      faceEyes(want, false);
+    }
+    if (want.talk != faceShown.talk) {
+      faceMouth(faceShown, true);
+      faceMouth(want, false);
+    }
+    if (want.cloud != faceShown.cloud) {
+      if (want.cloud < faceShown.cloud) faceCloud(faceShown.cloud, true);
+      faceCloud(want.cloud, false);
+    }
   }
   faceShown = want;
 }

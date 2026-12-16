@@ -16,7 +16,7 @@ struct PadState {
   uint32_t at = 0, reports = 0;
   bool valid = false;
 };
-static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PMENU = 2048;
+static constexpr uint16_t PA = 1, PB = 2, PX = 8, PY = 16, PLB = 64, PVIEW = 1024, PMENU = 2048;
 
 static PadState padData;
 static NimBLEClient* padClient = nullptr;

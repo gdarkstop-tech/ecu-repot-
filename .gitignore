@@ -15,3 +15,5 @@ gateway/devices.json
 reports/*.bin
 # Arduino BMO firmware: the filled-in local configuration never goes into git
 firmware/arduino/BMO/LocalConfig.h
+# Your own secret photo for BMO (made from your image): never in git
+firmware/arduino/BMO/SecretPhoto.h

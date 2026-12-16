@@ -112,7 +112,7 @@ int main() {
     CHECK(vad.speechSeen && r == SpeechEnd::Continue);
     int quiet = 0;
     while (r == SpeechEnd::Continue) { r = vad.update(50); quiet++; }
-    CHECK(r == SpeechEnd::Ended && quiet == 60);  // 1.2 s of quiet ends the recording
+    CHECK(r == SpeechEnd::Ended && quiet == 50);  // 1.0 s of quiet ends the recording
   }
   {
     SpeechEnd vad;  // nobody speaks: stop after 4 s
@@ -144,6 +144,38 @@ int main() {
     for (int i = 0; i < 4; i++) vad.update(45);
     CHECK(vad.voicedBlocks == 12);  // only the loud blocks after the start count
   }
+
+  // the face for what the child said (English, Arabic, Egyptian)
+  auto mood = [](const char* t) { const char* m = moodFromWords(t); return std::string(m ? m : "-"); };
+  CHECK(mood("my dog is very sick and I am sad") == "sad");
+  CHECK(mood("I got a new bike today, I love it!") == "happy");
+  CHECK(mood("Guess what, I have a big surprise for you!") == "surprised");
+  CHECK(mood("you are stupid") == "angry");
+  CHECK(mood("I'm scared of the dark") == "scared");
+  CHECK(mood("I love you BMO") == "love");
+  CHECK(mood("tell me a joke haha") == "laughing");
+  CHECK(mood("\xd8\xa3\xd9\x86\xd8\xa7 \xd8\xb2\xd8\xb9\xd9\x84\xd8\xa7\xd9\x86 \xd9\x82\xd9\x88\xd9\x8a") == "sad");            // أنا زعلان قوي
+  CHECK(mood("\xd8\xb9\xd9\x86\xd8\xaf\xd9\x8a \xd9\x85\xd9\x81\xd8\xa7\xd8\xac\xd8\xa3\xd8\xa9 \xd9\x84\xd9\x8a\xd9\x83") == "surprised");  // عندي مفاجأة ليك
+  CHECK(mood("\xd8\xa3\xd9\x86\xd8\xa7 \xd8\xa8\xd8\xad\xd8\xa8\xd9\x83 \xd9\x8a\xd8\xa7 \xd8\xa8\xd9\x8a\xd9\x85\xd9\x88") == "love");      // أنا بحبك يا بيمو
+  CHECK(mood("\xd9\x88\xd9\x85\xd8\xa7\xd8\xaa \xd9\x82\xd8\xb7\xd9\x8a") == "sad");                                  // ومات قطي (with the "wa-" prefix)
+  CHECK(mood("\xd8\xb9\xd8\xa7\xd9\x8a\xd8\xb2 \xd9\x85\xd8\xb9\xd9\x84\xd9\x88\xd9\x85\xd8\xa7\xd8\xaa") == "-");     // عايز معلومات: "died" is not inside "information"
+  CHECK(mood("I made a cake") == "-");    // "made" is not "mad"
+  CHECK(mood("what is seven plus five?") == "-");
+  // what the child asked BMO to do
+  CHECK(voiceCommand("BMO, let's play chess!") == VC_GAME + 2);
+  CHECK(voiceCommand("play tic tac toe") == VC_GAME + 1);
+  CHECK(voiceCommand("\xd9\x8a\xd9\x84\xd8\xa7 \xd9\x86\xd9\x84\xd8\xb9\xd8\xa8 \xd8\xb4\xd8\xb7\xd8\xb1\xd9\x86\xd8\xac") == VC_GAME + 2);  // يلا نلعب شطرنج
+  CHECK(voiceCommand("\xd8\xa7\xd9\x84\xd8\xb9\xd8\xa8 \xd8\xa7\xd9\x84\xd8\xab\xd8\xb9\xd8\xa8\xd8\xa7\xd9\x86") == VC_GAME + 5);  // العب الثعبان
+  CHECK(voiceCommand("what is chess?") == VC_NONE);  // a question about chess is for the AI
+  CHECK(voiceCommand("play the secret photo") == VC_SECRET);
+  CHECK(voiceCommand("\xd8\xb4\xd8\xba\xd9\x84 \xd8\xa7\xd9\x84\xd8\xb5\xd9\x88\xd8\xb1\xd8\xa9 \xd8\xa7\xd9\x84\xd8\xb3\xd8\xb1\xd9\x8a\xd8\xa9") == VC_SECRET);  // شغل الصورة السرية
+  CHECK(voiceCommand("show me my photos") == VC_PHOTOS);
+  CHECK(voiceCommand("take a picture") == VC_NONE);  // the camera phrases are checked elsewhere
+  CHECK(voiceCommand("I'm bored, let's play a game") == VC_ANY_GAME);
+  CHECK(voiceCommand("\xd8\xa3\xd9\x86\xd8\xa7 \xd8\xb2\xd9\x87\xd9\x82\xd8\xa7\xd9\x86\xd8\x8c \xd8\xaa\xd8\xb9\xd8\xa7\xd9\x84\xd9\x89 \xd8\xa7\xd9\x81\xd8\xaa\xd8\xad \xd9\x84\xd9\x8a \xd9\x84\xd8\xb9\xd8\xa8\xd8\xa9") == VC_ANY_GAME);  // أنا زهقان، تعالى افتح لي لعبة
+  CHECK(voiceCommand("\xd8\xa7\xd9\x81\xd8\xaa\xd8\xad \xd9\x84\xd9\x8a \xd9\x84\xd8\xb9\xd8\xa8\xd8\xa9 \xd8\xa7\xd9\x84\xd8\xb4\xd8\xb7\xd8\xb1\xd9\x86\xd8\xac") == VC_GAME + 2);  // افتح لي لعبة الشطرنج
+  CHECK(voiceCommand("open the memory game") == VC_GAME + 6);
+  CHECK(voiceCommand("what is your favourite game?") == VC_NONE);  // no "play" / "open": a question
 
   // line wrapping, 1 "pixel" per byte
   auto w = [](const char*, int len) { return len; };

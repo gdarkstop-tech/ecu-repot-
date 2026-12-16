@@ -1,7 +1,14 @@
 #pragma once
 // Pages, input (buttons, controller, Serial) and what BMO does with network results.
-// Rules: no drawing while the microphone or speaker runs (their I2S buffers must be fed), and no
-// full-screen fill unless the background colour changes.
+// Rules: no drawing while the microphone records or the speaker runs (their I2S buffers must be
+// fed; the one exception is BMO's moving mouth, a small shape drawn right after the speaker's
+// buffer was filled), and no full-screen fill unless the background colour changes.
+#if __has_include("SecretPhoto.h")
+#include "SecretPhoto.h"  // your own photo for "play the secret photo" (made from your image; not in git)
+#define BMO_HAS_SECRET 1
+#else
+#define BMO_HAS_SECRET 0
+#endif
 enum Page : int { PAGE_FACE, PAGE_HOME, PAGE_GAMES, PAGE_DRIVE, PAGE_CAMERA, PAGE_FACES, PAGE_SETTINGS };
 static int page = PAGE_FACE, shownPage = -1;  // shownPage: -1 unknown (full repaint), -2 blank mint
 static int menuIndex = 0, gameIndex = 0, settingsIndex = 0, faceIndex = 0, healBand = 0, gameBand = 0;
@@ -20,8 +27,8 @@ static void showPage();
 struct Tile {
   int16_t x, y, w, h;
 };
-static Tile tiles[8];
-static TextSlot slots[16];
+static Tile tiles[12];
+static TextSlot slots[20];
 static int tileCount = 0, tileSel = -1, slotCount = 0;
 static TextSlot *noticeSlot = nullptr, *stateSlot = nullptr;  // stateSlot: drive state / game level
 
@@ -87,9 +94,10 @@ static String settingLabel(int i) {
 static int desiredFace() {
   if (page == PAGE_FACES) return faceIndex;
   if (micRecording()) return F_LISTENING;
-  if (audioActive) return F_SPEAKING;
+  bool mood = faceUntil && (int32_t)(millis() - faceUntil) < 0 && faceEmotion.length();
+  if (audioActive) return mood ? faceForEmotion(faceEmotion) : F_SPEAKING;  // the answer's mood, mouth moving
+  if (mood) return faceForEmotion(faceEmotion);
   if (netBusy) return F_THINKING;
-  if (faceUntil && (int32_t)(millis() - faceUntil) < 0 && faceEmotion.length()) return faceForEmotion(faceEmotion);
   if (muted) return F_MUTED;
   return (!BMO_WIFI_SSID[0] || WiFi.status() == WL_CONNECTED) ? F_NEUTRAL : F_OFFLINE;
 }
@@ -120,11 +128,11 @@ static void paintPage() {  // the screen shows only mint
       break;
     case PAGE_GAMES:
       addSlot(16, 10, 3, "BMO ARCADE");
-      for (int i = 0; i < GAME_COUNT; i++) addTile(60, 50 + i * 60, 360, 50, gameName(kGames[i]));
+      for (int i = 0; i < GAME_COUNT; i++) addTile(16 + i % 2 * 232, 44 + i / 2 * 44, 216, 38, gameName(kGames[i]));
       tileSelect(gameIndex);
-      stateSlot = &addSlot(260, 260, 2, "");
-      noticeSlot = &addSlot(16, 284, 2, "");
-      addSlot(16, 304, 1, "Y: level   A: play against BMO   B: back", SOFTINK);
+      stateSlot = &addSlot(300, 270, 2, "");
+      noticeSlot = &addSlot(16, 270, 2, "");
+      addSlot(16, 300, 2, "Y: level  A: play  B: back", SOFTINK);
       break;
     case PAGE_DRIVE:
       addSlot(18, 12, 3, "DRIVE");
@@ -135,10 +143,11 @@ static void paintPage() {  // the screen shows only mint
       break;
     case PAGE_CAMERA:
       addSlot(18, 12, 3, "CAMERA");
-      addSlot(18, 70, 2, "A: take a picture");
-      addSlot(18, 100, 2, "Or say: \"take a picture\"");
-      addSlot(18, 140, 2, "It shows here for 10 seconds;");
-      addSlot(18, 164, 2, "the camera keeps the last one.");
+      addSlot(18, 64, 2, "A: take a picture");
+      addSlot(18, 90, 2, "Left / Right: your saved photos");
+      addSlot(18, 116, 2, "X: delete the photo shown");
+      addSlot(18, 150, 2, "Or say: \"take a picture\",");
+      addSlot(18, 174, 2, "\"show my photos\"");
       noticeSlot = &addSlot(18, 240, 2, cameraConfigured() ? "" : "Camera not set in LocalConfig.h");
       break;
     case PAGE_SETTINGS:
@@ -179,6 +188,25 @@ static void closePhoto() {  // a press ends the photo early
   showPage();
 }
 
+// ---------------------------------------------------------------- saved photos (Gallery.h)
+static int galleryIndex = 0;  // 0 = the newest
+static TextSlot galleryLabel;
+static void showPhoto(const uint8_t* jpg, size_t len);
+static void galleryShow(int i) {
+  int n = galleryCount();
+  if (!n) return uiMessage("No saved photos yet: A takes one");
+  galleryIndex = i < 0 ? 0 : i >= n ? n - 1 : i;
+  size_t len = 0;
+  uint8_t* jpg = galleryLoad(galleryIndex, len);
+  if (!jpg) return uiMessage("That photo could not be read");
+  if (!photoOnScreen) galleryLabel = TextSlot();
+  showPhoto(jpg, len);
+  heap_caps_free(jpg);
+  photoUntil = millis() + 60000;  // browsing: it stays until you move on
+  galleryLabel.place(330, 12, 2);
+  galleryLabel.set(String(galleryIndex + 1) + " / " + String(n), INK, MINT);
+}
+
 static void redrawAll() {  // the whole page again (into the off-screen copy, for the repair)
   if (shownPage == PAGE_FACE || shownPage == PAGE_FACES) {
     faceShapes(faceShown, false);
@@ -206,7 +234,8 @@ static void updatePage() {  // blinking, drive state, game level, notices
       blinkClosed = false;
       nextBlinkAt = now + 3500 + random(3500);
     }
-    faceSet(FaceLook{f, blinkClosed});
+    int cloud = f == F_THINKING && page == PAGE_FACE ? 1 + now / 450 % 3 : 0;  // the thought cloud grows
+    faceSet(FaceLook{f, blinkClosed, -1, cloud});
   }
   if (page == PAGE_DRIVE && stateSlot && shownArmed != driveArmed) {
     shownArmed = driveArmed;
@@ -279,7 +308,7 @@ static void screenMaintenance() {
     reassertPanel();
   }
   if (game >= 0) {
-    if (game == G_CONNECT4 || game == G_PONG || now - lastHeal < 500 || !renderGameToCanvas()) return;
+    if (game == G_CONNECT4 || realTime(game) || now - lastHeal < 500 || !renderGameToCanvas()) return;
     lastHeal = now;
     pushRows(gameBand * 5, 5);
     gameBand = (gameBand + 1) % 64;
@@ -339,6 +368,7 @@ static void navigate(int p) {
 
 // Starts a network job; the text says what is happening, or why it cannot start.
 static bool startJob(NetJob job, const String& text, const char* doing, const char* busy = "Busy: try again") {
+  if (job == NetJob::VoiceTurn || job == NetJob::TextTurn) faceUntil = 0;  // the thinking face, not the last mood
   NetRequest* q = new NetRequest;
   q->job = job;
   q->text = text;
@@ -385,10 +415,38 @@ static void onTalk() {
 static uint32_t listenAfter = 0;  // a short pause after BMO speaks, so it does not hear itself
 static void handsFree() {
   bool want = !muted && micReady && page == PAGE_FACE && game < 0 && !driveArmed && !wheelTestAt && !netBusy && !audioActive &&
-              !micEcho && WiFi.status() == WL_CONNECTED && BMO_DEVICE_TOKEN[0] && (int32_t)(millis() - listenAfter) >= 0 &&
-              (int32_t)(millis() - netCooldownUntil) >= 0;
+              !micEcho && (int32_t)(millis() - listenAfter) >= 0 && (int32_t)(millis() - netCooldownUntil) >= 0;  // offline too
   if (!want) return micYield();
   if (!micActive && !startMic(true, MIC_MAX_SAMPLES, true)) listenAfter = millis() + 2000;  // try again later
+}
+
+// ---------------------------------------------------------------- offline
+// Without internet BMO cannot understand words (speech recognition runs on the AI server), but it
+// still notices you talking: it answers with a face, its "beep-boop" voice and a line of text.
+// After a network failure it answers this way for a minute, then tries the internet again.
+static uint32_t offlineUntil = 0;
+static bool lastAnswerEnglish = false;
+static bool online() { return WiFi.status() == WL_CONNECTED && BMO_DEVICE_TOKEN[0] && (int32_t)(millis() - offlineUntil) >= 0; }
+static void offlineReply() {
+  static const char* const en[4] = {"I can't reach the internet, but I heard you! Let's play a game.",
+                                    "Beep boop! My internet is asleep. Want a Math Quiz?",
+                                    "No internet right now. I can still play games with you!", "I'm offline, but I'm still your friend!"};
+  static const char* const ar[4] = {  // shaped for the screen by the gateway's own code (right to left)
+      ".\xef\xba\x94\xef\xba\x92\xef\xbb\x8c\xef\xbb\x9f \xef\xba\x90\xef\xbb\x8c\xef\xbb\xa0\xef\xbb\xa7 \xef\xbb\xbc\xef\xbb\xb3 !\xef\xbb\x9a\xef\xba\x98\xef\xbb\x8c\xef\xbb\xa4\xef\xba\xb3 \xef\xba\x8e\xef\xbb\xa7\xef\xba\x83 \xef\xba\xb2\xef\xba\x91 \xd8\x8c\xef\xbb\xb2\xef\xba\x98\xef\xbb\x97\xef\xbb\xae\xef\xbb\x9f\xef\xba\xa9 \xef\xba\x96\xef\xbb\xa7\xef\xba\xae\xef\xba\x98\xef\xbb\xa7\xef\xba\x87 \xef\xba\xb6\xef\xbb\xb4\xef\xbb\x94\xef\xbb\xa3",
+      "\xd8\x9f\xef\xba\x8f\xef\xba\x8e\xef\xba\xb4\xef\xba\xa4\xef\xbb\x9f\xef\xba\x8d \xef\xba\x90\xef\xbb\x8c\xef\xbb\xa0\xef\xbb\xa7 \xef\xba\x90\xef\xba\xa4\xef\xba\x97 .\xef\xbb\xa2\xef\xbb\xb3\xef\xba\x8e\xef\xbb\xa7 \xef\xba\x96\xef\xbb\xa7\xef\xba\xae\xef\xba\x98\xef\xbb\xa7\xef\xbb\xb9\xef\xba\x8d !\xef\xba\x8f\xef\xbb\xae\xef\xba\x91 \xef\xba\x90\xef\xbb\xb4\xef\xba\x91",
+      "!\xef\xbb\x99\xef\xba\x8e\xef\xbb\x8c\xef\xbb\xa3 \xef\xba\x90\xef\xbb\x8c\xef\xbb\x9f\xef\xba\x83 \xef\xba\xad\xef\xba\xaa\xef\xbb\x97\xef\xba\x83 \xef\xbb\xaa\xef\xba\xb4\xef\xbb\x9f \xef\xba\xb2\xef\xba\x91 \xd8\x8c\xef\xba\x96\xef\xbb\xa7\xef\xba\xae\xef\xba\x98\xef\xbb\xa7\xef\xbb\xb9\xef\xba\x8e\xef\xba\x91 \xef\xbb\x9e\xef\xba\xbc\xef\xba\x98\xef\xbb\xa3 \xef\xba\xb6\xef\xbb\xa3 \xef\xba\x8e\xef\xbb\xa7\xef\xba\x83",
+      "!\xef\xbb\x9a\xef\xba\x92\xef\xba\xa3\xef\xba\x8e\xef\xba\xbb \xef\xbb\xaa\xef\xba\xb4\xef\xbb\x9f \xef\xba\xb2\xef\xba\x91 \xd8\x8c\xef\xba\x96\xef\xbb\xa7\xef\xba\xae\xef\xba\x98\xef\xbb\xa7\xef\xba\x87 \xef\xba\xae\xef\xbb\xb4\xef\xbb\x8f \xef\xbb\xa6\xef\xbb\xa3 \xef\xba\x8e\xef\xbb\xa7\xef\xba\x83"};
+  int k = random(4);
+  bool english = cfg.lang == LANG_EN || (cfg.lang == LANG_AUTO && lastAnswerEnglish);
+  faceEmotion = k % 2 ? "happy" : "curious";
+  faceUntil = millis() + 5000;
+  Serial.println("OFFLINE: BMO heard you, but without internet it cannot understand the words");
+  if (page == PAGE_FACE && game < 0 && !photoOnScreen) {
+    pendingMsgSet = false;
+    msgShow(english ? en[k] : ar[k], !english);
+    faceSet(FaceLook{faceForEmotion(faceEmotion), false, 0});
+  }
+  playChirp();
 }
 
 // ---------------------------------------------------------------- results
@@ -397,6 +455,7 @@ static void handleMicEnd() {
     micHandsFree = false;
     if (micEnd == MicEnd::Failed || micCount < MIC_MIN_SAMPLES || vad.voicedBlocks < 10)
       Serial.printf("HANDS-FREE: a short sound, not sent (%d blocks of speech)\n", vad.voicedBlocks);
+    else if (!online()) offlineReply();
     else startJob(NetJob::VoiceTurn, "", "Thinking...", kAiBusy);
   } else if (micEcho) {
     micEcho = false;
@@ -411,48 +470,95 @@ static bool speak(NetResult* r) {  // plays r's audio (the speaker then owns it)
   return true;
 }
 
+// Voice commands: BMO does it itself, with no answer to wait for.
+static void showSecretPhoto() {
+#if BMO_HAS_SECRET
+  if (game >= 0 || page != PAGE_FACE) navigate(PAGE_FACE);
+  showPhoto(BMO_SECRET_PHOTO, sizeof(BMO_SECRET_PHOTO));
+  Serial.println("SECRET PHOTO shown");
+#else
+  uiMessage("No secret photo in this firmware yet");
+#endif
+}
+static void doCommand(int c) {
+  Serial.printf("VOICE COMMAND %d\n", c);
+  if (c == bmo::VC_SECRET) return showSecretPhoto();
+  if (c == bmo::VC_ANY_GAME) c = bmo::VC_GAME + kGames[random(GAME_COUNT)];  // "I'm bored": BMO picks one
+  if (c == bmo::VC_PHOTOS) {
+    navigate(PAGE_CAMERA);
+    return galleryShow(0);
+  }
+  for (int i = 0; i < GAME_COUNT; i++)
+    if (kGames[i] == c - bmo::VC_GAME) {
+      gameIndex = i;
+      stopAll();
+      driveMode = false;
+      resetGame(kGames[i], levelChoice);
+    }
+}
+
+// The answer's text and face (as soon as it arrives; its voice may still be downloading).
+static void showAnswer(NetResult* r) {
+  if (r->ctx == bmo::CtxAction::Replace) conversationContext = r->context;
+  else if (r->ctx == bmo::CtxAction::Clear) conversationContext = "";
+  if (r->rateLimited) netCooldownUntil = millis() + 60000;
+  if (r->transcript.length() && r->job == NetJob::VoiceTurn) Serial.println("YOU SAID: " + r->transcript);
+  if (r->ignore) return (void)Serial.println("BMO: no words heard (ignored)");
+  if (r->command) return doCommand(r->command);
+  if (!r->text.length()) {
+    faceEmotion = "sad";
+    faceUntil = millis() + 4000;
+    if (r->error.startsWith("Network") || r->error.startsWith("Wi-Fi") || r->error.startsWith("Gateway request")) {
+      offlineUntil = millis() + 60000;  // the next minute: offline answers, no waiting for the network
+      return uiMessage("No internet: " + r->error + ". Offline for a minute.");
+    }
+    return uiMessage(r->error.length() ? r->error : "No answer");
+  }
+  lastAnswerEnglish = r->lang == "en";
+  const char* fromWords = bmo::moodFromWords(r->transcript.c_str());  // your words decide the face
+  faceEmotion = fromWords ? fromWords : r->emotion.c_str();
+  faceUntil = millis() + (r->early ? 20000 : 6000);
+  Serial.printf("BMO (%s, %s%s): %s\n", r->lang.c_str(), faceEmotion.c_str(), fromWords ? " from your words" : "", r->text.c_str());
+  if (game < 0 && page != PAGE_FACE) navigate(PAGE_FACE);  // shown and spoken on the face
+  if (r->jpeg && gallerySave(r->jpeg, r->jpegLen)) galleryIndex = 0;
+  if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
+  if (page == PAGE_FACE && game < 0 && !photoOnScreen) {
+    pendingMsgSet = false;
+    msgShow(r->display.length() ? r->display : r->text, r->display.length() && r->displayRtl);
+    faceSet(FaceLook{faceForEmotion(faceEmotion), false});
+  }
+}
+
+// The answer's voice, with the mouth moving.
+static void playAnswer(NetResult* r) {
+  String noVoice = r->error;  // why there is no voice (empty = there is one)
+  bool here = page == PAGE_FACE && game < 0;
+  faceUntil = millis() + 6000;
+  if (r->pcm && here && !photoOnScreen) faceSet(FaceLook{faceForEmotion(faceEmotion), false, 0});  // mouth ready, before the sound
+  if (r->pcm && !here) noVoice = "not spoken during a game";
+  else if (r->pcm && !speak(r)) noVoice = audioReady ? "the speaker could not start" : "the speaker did not start at power-on (check its wires)";
+  if (noVoice.length()) {  // shown after the answer has been read
+    Serial.println("NO VOICE: " + noVoice);
+    laterNotice = "No voice: " + noVoice;
+    laterNoticeAt = millis() + 6000;
+  }
+}
+
 static void handleNetwork() {
   NetResult* r = nullptr;
   if (!netResults || xQueueReceive(netResults, &r, 0) != pdTRUE) return;
-  netBusy = false;
+  if (!r->early) netBusy = false;  // an early result (text first) is followed by the voice
   if (netCancelled) {
     Serial.println("NETWORK: result discarded (cancelled)");
     return freeResult(r);
   }
   if (r->job == NetJob::VoiceTurn || r->job == NetJob::TextTurn) {
-    if (r->ctx == bmo::CtxAction::Replace) conversationContext = r->context;
-    else if (r->ctx == bmo::CtxAction::Clear) conversationContext = "";
-    if (r->rateLimited) netCooldownUntil = millis() + 60000;
-    if (r->transcript.length() && r->job == NetJob::VoiceTurn) Serial.println("YOU SAID: " + r->transcript);
-    if (r->ignore) {
-      uiMessage("I didn't catch that. Press Talk and try again.");
-    } else if (!r->text.length()) {
-      faceEmotion = "sad";
-      faceUntil = millis() + 4000;
-      uiMessage(r->error.length() ? r->error : "No answer");
-    } else {
-      Serial.printf("BMO (%s, %s): %s\n", r->lang.c_str(), r->emotion.c_str(), r->text.c_str());
-      String noVoice = r->error;  // why there is no voice (empty = there is one)
-      faceEmotion = r->emotion;
-      faceUntil = millis() + 6000;
-      if (game < 0 && page != PAGE_FACE) navigate(PAGE_FACE);  // shown and spoken on the face
-      if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
-      bool here = page == PAGE_FACE && game < 0;
-      if (here && !photoOnScreen) {
-        pendingMsgSet = false;
-        msgShow(r->display.length() ? r->display : r->text, r->display.length() && r->displayRtl);
-        faceSet(FaceLook{faceForEmotion(faceEmotion), false});
-      }
-      if (r->pcm && !here) noVoice = "not spoken during a game";
-      else if (r->pcm && !speak(r)) noVoice = audioReady ? "the speaker could not start" : "the speaker did not start at power-on (check its wires)";
-      if (noVoice.length()) {  // shown after the answer has been read
-        Serial.println("NO VOICE: " + noVoice);
-        laterNotice = "No voice: " + noVoice;
-        laterNoticeAt = millis() + 6000;
-      }
-    }
+    if (!r->shownEarly) showAnswer(r);
+    if (!r->early && !r->ignore && !r->command && r->text.length()) playAnswer(r);
   } else if (r->job == NetJob::Photo) {
-    uiMessage(!r->photo ? r->error : r->jpeg ? "Photo taken!" : r->error.length() ? r->error : "Photo taken (saved on the camera)");
+    bool saved = r->jpeg && gallerySave(r->jpeg, r->jpegLen);
+    if (saved) galleryIndex = 0;
+    uiMessage(!r->photo ? r->error : r->jpeg ? (saved ? "Photo taken and saved!" : "Photo taken!") : r->error.length() ? r->error : "Photo taken (saved on the camera)");
     if (r->jpeg) showPhoto(r->jpeg, r->jpegLen);
   } else {  // SpeechTest, Health
     uiMessage(r->text.length() ? r->text : r->error);
@@ -462,6 +568,20 @@ static void handleNetwork() {
     }
   }
   freeResult(r);
+}
+
+// The mouth follows BMO's voice: a small shape every 0.1 s, drawn right after the speaker's buffer
+// was filled (updateAudio), so the sound never runs dry.
+static uint32_t talkAt = 0;
+static void faceTalk() {
+  if ((playing != Sound::Reply && playing != Sound::Chirp) || page != PAGE_FACE || game >= 0 || photoOnScreen || shownPage != page || faceShown.f < 0) return;
+  if (millis() - talkAt < 100) return;
+  talkAt = millis();
+  FaceLook k = faceShown;
+  k.talk = speechLevel();
+  k.closed = false;
+  k.cloud = 0;
+  faceSet(k);
 }
 
 // ---------------------------------------------------------------- controller input
@@ -497,24 +617,27 @@ static void settingsAction(int i) {
 
 static void uiInput(int dx, int dy, uint16_t edge) {
   lastInputAt = millis();
+  if (page == PAGE_CAMERA && game < 0 && dx) return galleryShow(photoOnScreen ? galleryIndex + dx : 0);  // right = older
+  if (page == PAGE_CAMERA && photoOnScreen && (edge & PX)) {
+    galleryDelete(galleryIndex);
+    uiMessage("Photo deleted");
+    return galleryCount() ? galleryShow(galleryIndex) : closePhoto();
+  }
   if (photoOnScreen) {
     if (edge) closePhoto();
     return;
   }
   if (game >= 0) {
     if (edge & PB) return navigate(PAGE_GAMES);
-    if (edge & PMENU) {
-      paused = !paused;
-      gameFull = gameDirty = true;
-      return;
-    }
+    if (paused && (edge & (PA | PMENU | PVIEW))) return (void)(paused = false, gameDirty = true);  // continue
+    if (edge & (PMENU | PVIEW)) return pauseGame();  // only a real-time game pauses
     return gameMove(dx, dy, edge & PA);
   }
   if (edge & PB) return navigate(page == PAGE_HOME ? PAGE_FACE : PAGE_HOME);
   int* sel = page == PAGE_HOME ? &menuIndex : page == PAGE_GAMES ? &gameIndex : page == PAGE_SETTINGS ? &settingsIndex : nullptr;
   int count = page == PAGE_HOME ? 6 : page == PAGE_GAMES ? GAME_COUNT : SETTING_COUNT;
   if (sel && (dx || dy)) {  // move in the menu (two columns on Home)
-    *sel = (*sel + dx + dy * (page == PAGE_HOME ? 2 : 1) + count) % count;
+    *sel = (*sel + dx + dy * (page == PAGE_SETTINGS ? 1 : 2) + count) % count;
     tileSelect(*sel);
   }
   if (page == PAGE_FACES && (dx || dy)) faceIndex = (faceIndex + dx + dy + 31) % 31;
@@ -562,7 +685,7 @@ static void handleButtons() {
     lastInputAt = millis();
     if (b == BTN_STOP) {
       stopAll();
-      if (game >= 0) paused = gameDirty = true;
+      pauseGame();
       if (photoOnScreen) closePhoto();
       uiMessage("Stopped");
     } else if (photoOnScreen) {
@@ -598,7 +721,8 @@ static void printHelp() {
   Serial.println(
       "STATUS HELP WIFI HEALTH | MUTE UNMUTE TALK ASK <text> LANG AUTO|EN|AR VOICE FAHAD|SULTAN|LULWA|DEFAULT\n"
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
-      "GAME 1..3 (XO, 4 in a Row, Ping Pong) [EASY|HARD] UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
+      "GAME 1..10 (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) [EASY|HARD]\n"
+      "UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
       "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SCREEN AUTORESET <s>\n"
       "Just talk: BMO listens by itself on the face page. Talk button = mute / unmute (from another page: back to\n"
       "the face, listening). Stop = stop everything");
@@ -614,7 +738,7 @@ static void command(String cmd) {
   auto starts = [&](const char* c) { return up.startsWith(c); };
   if (is("STOP")) {
     stopAll();
-    if (game >= 0) paused = gameDirty = true;
+    pauseGame();
     Serial.println("ALL STOPPED");
   } else if (is("STATUS")) printStatus();
   else if (is("HELP") || is("?")) printHelp();
@@ -689,7 +813,7 @@ static void command(String cmd) {
     if (game >= 0) navigate(PAGE_CAMERA);
     requestPhoto();
   } else if (starts("GAME ")) {
-    int g = cmd.substring(5, 6).toInt() - 1;
+    int g = arg(5).toInt() - 1;
     if (g < 0 || g >= GAME_COUNT) return;
     navigate(PAGE_GAMES);
     gameIndex = g;

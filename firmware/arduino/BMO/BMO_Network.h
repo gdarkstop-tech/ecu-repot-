@@ -20,6 +20,8 @@ struct NetResult {
   NetJob job = NetJob::TextTurn;
   String error;  // short, for the screen and Serial
   bool ignore = false, rateLimited = false, displayRtl = false, photo = false;
+  bool early = false, shownEarly = false;  // early: the answer's text, its voice follows; shownEarly: the text was sent before
+  int command = 0;                         // bmo::voiceCommand: BMO does it itself
   String lang, text, emotion, transcript, display, context;
   bmo::CtxAction ctx = bmo::CtxAction::Keep;
   int16_t* pcm = nullptr;  // PSRAM; the receiver takes it or frees it
@@ -164,6 +166,8 @@ static int cameraCall(HTTPClient& h, WiFiClient& c, const char* path, bool post)
   h.setTimeout(8000);
   if (!h.begin(c, trimSlash(BMO_CAMERA_URL) + path)) return -1000;
   h.addHeader("X-BMO-Camera-Key", BMO_CAMERA_PASSWORD);
+  static const char* keys[] = {"X-Photo-Size", "X-Photo-From"};  // sent by camera V21 and later
+  h.collectHeaders(keys, 2);
   return post ? h.POST("") : h.GET();
 }
 
@@ -184,16 +188,25 @@ static void capturePhoto(NetResult& r) {
     }
   }
   r.photo = true;
-  // The photo stays on the camera, so a download that stops half way is tried once more.
-  for (int attempt = 1; attempt <= 2 && !netCancelled; attempt++) {
+  // The photo stays on the camera. A download that stops half way goes on from where it stopped
+  // (camera V21: /photo?from=N); an older camera sends it all again. Up to 6 tries.
+  BoundedSink jpg(300 * 1024);
+  int total = -1;
+  for (int attempt = 1; attempt <= 6 && !netCancelled; attempt++) {
     WiFiClient c;
     HTTPClient h;
-    int s = cameraCall(h, c, "/photo", false), size = h.getSize();
-    BoundedSink jpg(300 * 1024);
-    int got = s == 200 ? h.writeToStream(&jpg) : 0;
+    size_t before = jpg.used;
+    int s = cameraCall(h, c, before ? ("/photo?from=" + String((unsigned)before)).c_str() : "/photo", false);
+    if (s == 200) {
+      int size = h.header("X-Photo-Size").toInt();
+      if (size <= 0) size = h.getSize();  // an older camera: the whole photo every time
+      if (total < 0 || size != total) total = size;
+      if (!h.hasHeader("X-Photo-From") || h.header("X-Photo-From").toInt() != (int)before) jpg.used = 0;  // it starts again
+      h.writeToStream(&jpg);
+    }
     h.end();
-    bool whole = got > 0 && !jpg.overflow && jpg.used > 4 && (size <= 0 || (int)jpg.used == size) && jpg.bytes[0] == 0xFF && jpg.bytes[1] == 0xD8;
-    Serial.printf("CAMERA photo try %d: HTTP %d, %u of %d bytes%s\n", attempt, s, (unsigned)jpg.used, size, whole ? "" : " (incomplete)");
+    bool whole = total > 4 && !jpg.overflow && (int)jpg.used == total && jpg.bytes[0] == 0xFF && jpg.bytes[1] == 0xD8;
+    Serial.printf("CAMERA photo try %d: HTTP %d, %u of %d bytes%s\n", attempt, s, (unsigned)jpg.used, total, whole ? "" : " (not complete yet)");
     if (whole) {
       r.jpegLen = jpg.used;
       r.jpeg = jpg.take();
@@ -201,7 +214,9 @@ static void capturePhoto(NetResult& r) {
       return;
     }
     r.error = s != 200 ? "Photo taken, but the camera answered HTTP " + String(s)
-                       : "Photo taken, but only " + String(jpg.used / 1024) + " of " + String(size / 1024) + " KB arrived: the camera's Wi-Fi is too weak";
+                       : "Photo taken, but only " + String(jpg.used / 1024) + " of " + String(total / 1024) + " KB arrived: the camera's Wi-Fi is too weak";
+    if (jpg.overflow) break;
+    delay(200);
   }
 }
 
@@ -250,6 +265,19 @@ static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
   r.rate = rate;
   r.samples = audio.used / 2;
   r.pcm = (int16_t*)audio.take();
+}
+
+// The answer's text (and photo) go to the screen at once, while the voice is still downloading.
+static void sendEarly(NetResult& r) {
+  NetResult* e = new NetResult(r);  // a copy; the photo moves to it
+  e->early = true;
+  r.jpeg = nullptr;
+  r.jpegLen = 0;
+  if (xQueueSend(netResults, &e, pdMS_TO_TICKS(1000)) == pdTRUE) return (void)(r.shownEarly = true);
+  r.jpeg = e->jpeg;
+  r.jpegLen = e->jpegLen;
+  e->jpeg = nullptr;
+  freeResult(e);
 }
 
 static void runTurn(const NetRequest& q, NetResult& r) {
@@ -309,6 +337,8 @@ static void runTurn(const NetRequest& q, NetResult& r) {
     warning = (const char*)(doc["warnings"][0] | "");
   }
   if (r.ignore || netCancelled) return;
+  r.command = bmo::voiceCommand(r.transcript.c_str());
+  if (r.command) return;  // "play chess", "the secret photo": done on BMO, no voice needed
   // Only an exact phrase of what the child said takes a photo, never the AI's own answer.
   if (bmo::isCameraCommand(r.transcript.c_str()) && cameraConfigured()) {
     capturePhoto(r);
@@ -320,6 +350,7 @@ static void runTurn(const NetRequest& q, NetResult& r) {
   } else if (!bmo::safeAudioPath(path.c_str())) {
     r.error = "Voice path refused";
   } else {
+    sendEarly(r);  // the text and face now; the voice follows
     fetchAudio(path, rate, r);
   }
 }
@@ -394,7 +425,7 @@ static void netWorker(void* arg) {
   else if (q->job == NetJob::SpeechTest) runSpeechTest(*q, *r);
   else runHealth(*r);
   delete q;
-  if (xQueueSend(netResults, &r, 0) != pdTRUE) {
+  if (xQueueSend(netResults, &r, pdMS_TO_TICKS(3000)) != pdTRUE) {
     freeResult(r);
     netBusy = false;
   }

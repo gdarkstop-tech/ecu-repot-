@@ -41,6 +41,31 @@ int main() {
   startGame(G_PONG, 1);  // ping pong
   pongServe = true; ballX = 300; ballY = 150; paddle[0] = 200; paddle[1] = 140; scoreA = 3; scoreB = 2;
   draw("game-pong");
+  // new games (V21)
+  startGame(G_CHESS, 1);
+  { int mv[][2] = {{52, 36}, {12, 28}, {62, 45}, {1, 18}, {61, 34}, {6, 21}};
+    for (auto& m : mv) chess.apply(m[0], m[1]); }
+  chessFrom = 6; chessTo = 21; chessSel = 45; cursor = 28; player = 1;
+  draw("game-chess");
+  startGame(G_REVERSI, 1);
+  reversiFlips(19, 1, true); reversiFlips(18, 2, true); reversiFlips(17, 1, true); cursor = 26;
+  draw("game-reversi");
+  startGame(G_SNAKE, 1);
+  snakeGo = true; for (int k = 0; k < 6; k++) { fakeMillis += 200; snakeTick(0); }
+  snakeTurn(0, 1); for (int k = 0; k < 4; k++) { fakeMillis += 200; snakeTick(0); } scoreA = 4;
+  draw("game-snake");
+  startGame(G_BREAKOUT, 1);
+  for (int i : {3, 4, 11, 12, 20}) bricks[i] = 0;
+  pongServe = true; ballX = 300; ballY = 210; paddleX = 260; scoreA = 5;
+  draw("game-breakout");
+  startGame(G_MEMORY, 1);
+  memState[0] = memState[5] = 1; memState[2] = memState[9] = 2; memSym[2] = memSym[9] = 4; memSym[0] = 6; memSym[5] = 1; cursor = 5; scoreB = 3;
+  draw("game-memory");
+  startGame(G_PUZZLE, 1);
+  draw("game-puzzle");
+  startGame(G_MATH, 1);
+  mathPick = 1; scoreA = 2; mathQ = 3; cursor = 1;
+  draw("game-math");
   winner = 0;
   startGame(G_XO, 2);
   board[0] = board[4] = board[8] = 1; board[1] = board[2] = 2; finishGame(1); winner = 1;
@@ -55,5 +80,10 @@ int main() {
   facePage(faceForEmotion("sad"), false, "Free limit reached: wait a minute", "face-sad");
   facePage(faceForEmotion("love"), false, "I like you too!", "face-love");
   facePage(F_NEUTRAL, true, "Just talk to me! (Talk = mute)", "face-blink");
+  // V21: talking (mouth open with the voice) and thinking (the thought cloud)
+  tft.fillScreen(MINT); label(12, 10, "BMO", 2, INK); faceTitle = TextSlot(); faceTitle.place(300, 10, 2); faceShown = FaceLook{};
+  faceSet(FaceLook{faceForEmotion("curious"), false, 3}); msgCount = 0; msgShow("Volcanoes are openings in the Earth's crust..."); save("face-talking");
+  tft.fillScreen(MINT); label(12, 10, "BMO", 2, INK); faceTitle = TextSlot(); faceTitle.place(300, 10, 2); faceShown = FaceLook{};
+  faceSet(FaceLook{F_THINKING, false, -1, 3}); msgCount = 0; msgShow("Thinking..."); save("face-thinking-cloud");
   puts("ok");
 }

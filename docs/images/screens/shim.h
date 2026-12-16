@@ -74,6 +74,7 @@ class LovyanGFX {
   void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) { out << "<rect x='" << x << "' y='" << y << "' width='" << w << "' height='" << h << "' rx='" << r << "' fill='" << hex(c) << "'/>"; }
   void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) { out << "<rect x='" << x + .5 << "' y='" << y + .5 << "' width='" << w - 1 << "' height='" << h - 1 << "' rx='" << r << "' fill='none' stroke='" << hex(c) << "'/>"; }
   void fillCircle(int x, int y, int r, uint16_t c) { out << "<circle cx='" << x << "' cy='" << y << "' r='" << r + .5 << "' fill='" << hex(c) << "'/>"; }
+  void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) { out << "<polygon points='" << x0 << "," << y0 << " " << x1 << "," << y1 << " " << x2 << "," << y2 << "' fill='" << hex(c) << "'/>"; }
   void fillEllipse(int x, int y, int rx, int ry, uint16_t c) { out << "<ellipse cx='" << x << "' cy='" << y << "' rx='" << rx + .5 << "' ry='" << ry + .5 << "' fill='" << hex(c) << "'/>"; }
   void drawLine(int x0, int y0, int x1, int y1, uint16_t c) { out << "<line x1='" << x0 << "' y1='" << y0 << "' x2='" << x1 << "' y2='" << y1 << "' stroke='" << hex(c) << "' stroke-width='1.5'/>"; }
   void setTextColor(uint16_t c) { textColor = c; }

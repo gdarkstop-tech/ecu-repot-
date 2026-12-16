@@ -26,14 +26,22 @@ static void save(int ms) {
   times << ms << "\n";
 }
 static void drawG(int ms) { gameFull = gameDirty = true; drawGame(); save(ms); }
-static void face(int f, bool closed, const char* msg, int ms) {
+static void face(int f, bool closed, const char* msg, int ms, int talk = -1, int cloud = 0) {
   tft.fillScreen(MINT);
   label(12, 10, "BMO", 2, INK);
   faceTitle = TextSlot(); faceTitle.place(300, 10, 2); faceShown = FaceLook{};
-  faceSet(FaceLook{f, closed});
+  faceSet(FaceLook{f, closed, talk, cloud});
   msgCount = 0;
   msgShow(msg);
   save(ms);
+}
+static void think(int cycles) {  // the thought cloud grows, as on the robot (a step every 450 ms)
+  for (int c = 0; c < cycles; c++)
+    for (int k = 1; k <= 3; k++) face(F_THINKING, false, "Thinking...", 450, -1, k);
+}
+static void say(int f, const char* text, int ms) {  // the mouth follows the voice
+  static const int lv[] = {1, 3, 2, 0, 2, 3, 1, 2, 0, 3, 2, 1};
+  for (int t = 0, k = 0; t < ms; t += 110, k++) face(f, false, text, 110, lv[k % 12]);
 }
 
 int main() {
@@ -41,22 +49,24 @@ int main() {
   std::srand(7);
   // ---- a conversation, as the face page shows it
   begin("face");
-  // hands-free (V20): BMO listens by itself; while you talk the screen does not change
+  // V21: you just talk (the screen does not change while you speak), BMO thinks (cloud), then
+  // answers with the mood that fits your words while its mouth moves with the voice.
   const char* idle = "Just talk to me! (Talk = mute)";
   face(F_NEUTRAL, false, idle, 1400);
   face(F_NEUTRAL, true, idle, 130);
-  face(F_NEUTRAL, false, idle, 2000);
-  face(F_THINKING, false, "Thinking...", 1500);
-  const char* reply = "7 + 5 = 12. Great question!";
-  face(F_SPEAKING, false, reply, 1800);
-  face(faceForEmotion("happy"), false, reply, 1300);
-  face(faceForEmotion("happy"), true, reply, 130);
-  face(faceForEmotion("happy"), false, reply, 900);
-  face(F_NEUTRAL, false, reply, 1600);  // the answer stays until the next message
-  face(F_THINKING, false, "Thinking...", 1200);
-  face(F_SPEAKING, false, "Wow, the sun is a star!", 1600);
-  face(faceForEmotion("surprised"), false, "Wow, the sun is a star!", 1500);
-  face(faceForEmotion("love"), false, "I like you too!", 1600);
+  face(F_NEUTRAL, false, idle, 1600);
+  think(2);
+  const char* a1 = "Volcanoes are openings in the Earth's crust where hot magma comes out.";
+  say(faceForEmotion("curious"), a1, 2400);
+  face(faceForEmotion("curious"), false, a1, 1100);
+  think(1);
+  const char* a2 = "I'm really sorry your dog is sick. Tell a grown-up so a vet can help.";
+  say(faceForEmotion("sad"), a2, 2200);
+  face(faceForEmotion("sad"), false, a2, 1100);
+  think(1);
+  const char* a3 = "Wow, you won the race? That's amazing!";
+  say(faceForEmotion("surprised"), a3, 1800);
+  face(faceForEmotion("surprised"), false, a3, 1100);
   face(F_MUTED, false, "Muted: press Talk to listen again", 1600);
 
   // ---- every face in the gallery (one second each)

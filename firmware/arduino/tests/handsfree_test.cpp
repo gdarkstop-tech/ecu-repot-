@@ -23,6 +23,7 @@ enum { I2S_NUM_0, I2S_NUM_1, I2S_ROLE_MASTER, I2S_DATA_BIT_WIDTH_16BIT, I2S_DATA
        GPIO_NUM_5, GPIO_NUM_6, GPIO_NUM_7, GPIO_NUM_15, GPIO_NUM_16, GPIO_NUM_17, OUTPUT, LOW, HIGH, MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2 };
 static uint32_t now = 1000;
 static uint32_t millis() { return now; }
+static long random(long n) { return n > 0 ? std::rand() % n : 0; }
 static void pinMode(int, int) {}
 static void digitalWrite(int, int) {}
 template <class T> static T constrain(T v, T a, T b) { return v < a ? a : v > b ? b : v; }

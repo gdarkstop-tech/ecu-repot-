@@ -1,8 +1,9 @@
-// BMO camera V19.8: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
+// BMO camera V21.0: separate firmware for the AI Thinker ESP32-CAM (board "AI Thinker ESP32-CAM").
 // Local trusted Wi-Fi only: plain HTTP, never forward a port to it or expose it to the internet.
 // One photo is kept in RAM and replaced by the next one; power off clears it.
 //   POST /snapshot  header X-BMO-Camera-Key: <password>   takes a new photo (BMO does this)
-//   GET  /photo     header X-BMO-Camera-Key: <password>   the last photo (BMO shows it on screen)
+//   GET  /photo     header X-BMO-Camera-Key: <password>   the last photo (BMO shows it on screen);
+//                   /photo?from=N sends the rest from byte N (BMO resumes a download that stopped)
 //   GET  /latest    browser login "bmo" + password          the last photo, for you
 //   GET  /health    browser login                            "BMO camera ready"
 // No GET request takes a photo, so a browser preview can never trigger the camera.
@@ -86,18 +87,21 @@ static void snapshot() {
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
-// Sends the photo while it keeps moving: it gives up only after 5 s with no progress (or 20 s
-// in all). On the robot a send stalled after 3-4 KB: see setup() for the Wi-Fi power saving.
-static void sendLatest() {
+// Sends the photo (from byte `from`) while it keeps moving: it gives up only after 5 s with no
+// progress (or 20 s in all). On the robot a send stalled after 3-4 KB; BMO then asks for the rest.
+static void sendLatest(size_t from = 0) {
   if (!latest || !latestSize) {
     server.send(404, "text/plain", "No photo yet");
     return;
   }
+  if (from >= latestSize) from = 0;
   server.sendHeader("Cache-Control", "no-store");
-  server.setContentLength(latestSize);
+  server.sendHeader("X-Photo-Size", String((unsigned)latestSize));
+  server.sendHeader("X-Photo-From", String((unsigned)from));
+  server.setContentLength(latestSize - from);
   server.send(200, "image/jpeg", "");
   WiFiClient client = server.client();
-  size_t offset = 0;
+  size_t offset = from;
   uint32_t start = millis(), moved = start;
   while (offset < latestSize && client.connected()) {
     size_t sent = client.write(latest + offset, min((size_t)1436, latestSize - offset));
@@ -112,7 +116,7 @@ static void sendLatest() {
   }
   unsigned ms = millis() - start;
   if (offset == latestSize) {
-    Serial.printf("Photo sent: %u bytes in %u ms (signal %d dBm)\n", (unsigned)offset, ms, (int)WiFi.RSSI());
+    Serial.printf("Photo sent: bytes %u..%u in %u ms (signal %d dBm)\n", (unsigned)from, (unsigned)offset, ms, (int)WiFi.RSSI());
   } else {
     Serial.printf("Photo sent only %u of %u bytes in %u ms (signal %d dBm): the Wi-Fi link stopped. %s\n", (unsigned)offset,
                   (unsigned)latestSize, ms, (int)WiFi.RSSI(), WiFi.RSSI() < -75 ? "Weak signal: move the camera nearer the router." : "");
@@ -125,7 +129,7 @@ static void photoForBmo() {
     server.send(401, "text/plain", "Unauthorized");
     return;
   }
-  sendLatest();
+  sendLatest(server.hasArg("from") ? (size_t)server.arg("from").toInt() : 0);
 }
 
 static void latestForBrowser() {
@@ -197,7 +201,7 @@ void setup() {
   server.on("/photo", HTTP_GET, photoForBmo);
   server.on("/latest", HTTP_GET, latestForBrowser);
   server.begin();
-  Serial.printf("BMO camera V19.8 started (PSRAM %s, rotate 180: %s)\n", psramFound() ? "found" : "NOT found", ROTATE_180 ? "yes" : "no");
+  Serial.printf("BMO camera V21.0 started (PSRAM %s, rotate 180: %s)\n", psramFound() ? "found" : "NOT found", ROTATE_180 ? "yes" : "no");
 }
 
 void loop() {

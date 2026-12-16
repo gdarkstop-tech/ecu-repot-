@@ -8,12 +8,54 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V20.0: 1,536,483 B flash (48 %), 67,088 B RAM |
-| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V19.8: 443,021 B |
-| Host unit tests: `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (76 checks: ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (3 games x 12 x 1,500 frames) | ✅ all pass |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V21.0: 1,602,307 B flash (50 %), 70,848 B RAM |
+| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V21.0: 443,021 B |
+| Host unit tests: `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (104 checks: words that set the face, voice commands, ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (10 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), hands-free listening (V20.0), XO, driving |
+
+## V21.0: smarter AI, moving mouth, 10 games, photo gallery, offline answers
+
+Asked on the robot (all checked on a PC and compiled; not yet tested on the robot):
+
+- **Smarter answers (gateway 0.8.1, live).** The AI spoke to a 6-year-old in three short
+  sentences, so answers were right but vague. Now it answers directly with real facts (names,
+  numbers, dates, how and why) in two to five sentences, at medium reasoning effort (more correct;
+  answers take ~1–2 s instead of ~0.5–1 s). Checked live: Einstein, volcanoes, the pyramids
+  (Khufu), the Nile.
+- **The face fits what you say.** The AI chose no emotion (always "happy"); it now starts each
+  answer with a mood. BMO also reads your words itself (English, Arabic, Egyptian): sad, sick, lost
+  → sad; a surprise → surprised; nice things → happy; "I love you" → love; rude words → angry;
+  fear → scared; jokes → laughing. Whole words only ("information" does not contain "died").
+- **The mouth moves while BMO speaks** (with the loudness of the voice), in the mood's face; while
+  it thinks, a **thought cloud** grows from its head. The speaker's buffer is filled before each
+  small mouth drawing (~40 ms), so the sound never runs dry.
+- **Faster:** the answer's text and face appear as soon as the AI replies (the voice follows),
+  speech ends after 1.0 s of quiet (was 1.2 s) and the quiet end is trimmed before upload.
+- **Voice commands** (no waiting for an answer): "play chess", "العب شطرنج", "open the memory game",
+  "I'm bored, open a game" / "أنا زهقان، افتح لي لعبة" (BMO picks one), "show my photos", "play the
+  secret photo" / "شغّل الصورة السرية" (your own photo, built into BMO from an image you give; kept
+  out of git in `SecretPhoto.h`).
+- **10 games:** XO, 4 in a Row, Ping Pong, **Chess** (real piece shapes, castling, en passant,
+  promotion; BMO looks 1, 2 or 4 moves ahead), **Reversi**, **Snake**, **Breakout**, **Memory**,
+  **Puzzle 15**, **Math Quiz** (works without internet). Every game redraws only what changed; the
+  drawing test plays each 12 x 1,500 frames and compares with a full redraw pixel by pixel.
+  A new round no longer fills the whole screen (about 4 s at 1 MHz).
+- **XO froze when the controller's View button (two squares) was pressed:** it paused the game
+  ("Paused - Menu to resume"). Turn-based games never pause now; Ping Pong, Snake and Breakout
+  pause with View / Menu / Stop and continue with A.
+- **Photos:** BMO asks the camera for the rest of a photo that stopped half way (camera V21:
+  `/photo?from=N`, up to 6 tries) and **saves every photo** on its own flash (the FAT part of the
+  partition scheme; the newest 60 are kept). Camera page: A takes one, Left/Right browse, X deletes.
+- **Voice download fix (V20.1):** the reply's memory is freed before the voice download, which is
+  tried twice; the Serial Monitor shows the TLS error and free RAM if it still fails.
+- **Offline:** without internet BMO cannot understand words (speech recognition runs on the AI
+  server), but it still hears you and answers with a face, a "beep-boop" robot voice and a line of
+  text (English or Arabic). After a network failure it answers this way for a minute. Games, the
+  Math Quiz and the camera (home Wi-Fi) work offline.
+- **Not possible on this hardware:** playing videos or websites on the screen (one full screen takes
+  3.7 s at the stable 1 MHz, and the ESP32 cannot decode web video).
 
 ## V20.0: hands-free: BMO listens by itself, Talk = mute
 
@@ -320,7 +362,7 @@ Put the robot on a box so the **wheels cannot touch anything** for all steps. Fo
 unplug the motor wires from the DRV8833 OUT pins until step 9.
 
 1. **Boot**: the screen turns mint, the face appears, the title reads `neutral`. Serial shows
-   `BMO 20.0 starting (last restart: ...)`, `BMO 20.0 ready: listening` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
+   `BMO 21.0 starting (last restart: ...)`, `BMO 21.0 ready: listening` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
 2. **Buttons**: press Talk → "Muted: press Talk to listen again" and the `muted` face; press
@@ -343,13 +385,16 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
 8. **Controller**: Settings → "Pair the controller" (or `PAIR`) while holding the Xbox pair
    button until the logo flashes fast. `PADSTATUS` while you move the sticks: `reports=` must
    increase. Then navigate: A opens, B goes back, D-pad moves.
-9. **Games**: Games menu: XO, 4 in a Row, Ping Pong (`GAME 1` … `GAME 3`), all against BMO.
-   Y = level. Pong: A serves; the paddle must follow a stick that is *held still*.
+9. **Games**: Games menu (two columns): XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake,
+   Breakout, Memory, Puzzle 15, Math Quiz (`GAME 1` … `GAME 10`). Y = level. Pong: A serves; the
+   paddle must follow a stick that is *held still*. Chess: A picks a piece (dots show its moves), A
+   again moves it. The View button no longer freezes XO. Say "play chess" to start it by voice.
 10. **Camera**: upload `BMO_Camera.ino` to the ESP32-CAM (board AI Thinker ESP32-CAM; set Wi-Fi
     and a 12+ character password at the top). Its Serial Monitor prints `Camera IP: ...`; put
     `http://<that IP>` and the same password in `LocalConfig.h`, upload BMO again. `PHOTO` →
     the photo appears on BMO for 10 s, upright. Browser: `http://<IP>/latest` (user `bmo`).
-    Say "take a picture" or "صورني" after Talk → photo + answer.
+    Say "take a picture" or "صورني" → photo + answer; the photo is saved on BMO. Camera page:
+    Left/Right browse the saved photos, X deletes one; or say "show my photos".
 11. **Driving (wheels lifted!)**: reconnect the motor wires. `DIST` → a valid distance. `DRIVE`,
     then X on the controller (or `ARM`). Release LB, centre the stick, hold LB, push slowly:
     both wheels forward? If one turns backwards: `FLIPA` or `FLIPB` (tell me which). Release LB
@@ -370,7 +415,7 @@ values when quiet and when talking.
 `STATUS HELP WIFI HEALTH` · `MUTE UNMUTE TALK ASK <text>` · `LANG AUTO|EN|AR` ·
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
-`GAME 1..3 [EASY|HARD]` (XO, 4 in a Row, Ping Pong) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·
+`GAME 1..10 [EASY|HARD]` (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·
 `PAIR PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SCREEN AUTORESET <s>`
 
 ## Files
@@ -386,6 +431,7 @@ values when quiet and when talking.
 | `Buttons.h` | button task |
 | `BMO_Network.h` | Wi-Fi, gateway, camera, diagnostics (background task) |
 | `Controller.h` | Xbox controllers (Bluetooth task), motors and driving rules |
-| `Games.h`, `BoardLogic.h` | the 3 games: XO, 4 in a Row, Ping Pong |
+| `Games.h`, `GamesBoard.h`, `GamesArcade.h`, `BoardLogic.h` | the 10 games |
+| `Gallery.h` | photos saved on BMO's flash |
 | `Face.h` | face and the message area (English/Arabic) |
 | `Interface.h` | pages, input, Serial commands, network results |

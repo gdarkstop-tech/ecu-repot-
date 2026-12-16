@@ -1,5 +1,5 @@
-// BMO V20.0: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
-// menus, 3 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
+// BMO V21.0: one firmware for the ESP32-S3 N16R8 robot: AI voice in English and Arabic, face,
+// menus, 10 games, one Xbox controller, camera photos, supervised driving. docs/BMO_V19.md has the
 // install steps, the hardware test and the history of every change.
 // Arduino ESP32 core 4.0.0; libraries LovyanGFX, NimBLE-Arduino, ArduinoJson, Adafruit_VL53L0X, U8g2.
 // Board: ESP32S3 Dev Module, Flash 16MB, PSRAM OPI, partition "16M Flash (3MB APP/9.9MB FATFS)",
@@ -7,7 +7,7 @@
 // Safety: motors are off at boot and move only after ARM + holding LB with a working front
 // distance sensor; Stop (GPIO14) always stops them. The AI can never move the robot.
 #define BMO_ARABIC_TEXT 1  // 1 = Arabic answers on the screen (needs U8g2); 0 = Serial Monitor only
-#define BMO_VERSION "20.0"
+#define BMO_VERSION "21.0"
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -197,6 +197,7 @@ static const char* restartWhy = "power on";
 #include "Controller.h"
 #include "Games.h"
 #include "Face.h"
+#include "Gallery.h"
 #include "Interface.h"
 
 static void noteRestart() {  // an unexpected restart is also shown on the screen 10 s later
@@ -231,7 +232,7 @@ void setup() {
   audioReady = initAudio();
   micReady = initMic();
   rangeReady = initRange();
-  netResults = xQueueCreate(1, sizeof(NetResult*));
+  netResults = xQueueCreate(2, sizeof(NetResult*));  // an answer's text, then its voice
   bool bleOk = startBle();
   randomSeed(esp_random());
   nextBlinkAt = millis() + 3000;
@@ -255,6 +256,8 @@ void loop() {
   if (updateAudio()) {
     listenAfter = millis() + 700;  // let the room go quiet before listening again
     if (was == Sound::Reply) faceUntil = millis() + 4000;  // keep the mood a moment
+  } else if (audioActive) {
+    faceTalk();  // the mouth moves with the voice
   }
   if (!audioActive && !micRecording()) pollPads();
   updateDrive();

@@ -9,7 +9,7 @@ static const uint32_t MIC_RATE = 16000;
 static const size_t MIC_MAX_SAMPLES = MIC_RATE * 8, MIC_MIN_SAMPLES = MIC_RATE / 2;  // 8 s max, 0.5 s min
 static const size_t TX_FRAMES = 240, TX_DESC = 8, LEAD_MS = 150, TAIL_MS = 200;    // silence around sounds
 
-enum class Sound : uint8_t { None, Reply, Recording, Tone };
+enum class Sound : uint8_t { None, Reply, Recording, Tone, Chirp };  // Chirp: BMO's offline "beep-boop" voice
 static i2s_chan_handle_t audioTX = nullptr, micRX = nullptr;
 static bool audioReady = false, audioActive = false, ampOn = false, micReady = false, micActive = false;
 static Sound playing = Sound::None;
@@ -88,17 +88,31 @@ static bool playReply(int16_t* pcm, size_t samples, uint32_t rate) {  // takes o
 }
 static bool playRecording() { return micCount && startSound(Sound::Recording, MIC_RATE, micCount); }
 static bool playTone() { return startSound(Sound::Tone, 16000, 16000); }  // 1 s, 440 Hz
+static uint8_t chirpSeed = 0;
+static bool playChirp() {  // six gliding robot notes, 0.6 s, a different tune each time
+  chirpSeed = random(6);
+  return startSound(Sound::Chirp, 16000, 9600);
+}
 
 static int16_t soundSample(size_t i) {
   if (playing == Sound::Reply) return replyPCM[i];
   if (playing == Sound::Recording) return micPCM[i] / 2;
+  if (playing == Sound::Chirp) {  // pure function of i: a note is 100 ms, its pitch glides up or down
+    static const uint16_t base[6] = {880, 1320, 990, 1480, 760, 1170};
+    size_t note = i / 1600, t = i % 1600;
+    float f0 = base[(note + chirpSeed) % 6], f1 = f0 * ((note + chirpSeed) % 2 ? 1.35f : 0.75f), s = t / 16000.f;
+    float phase = 2.f * 3.14159265f * (f0 * s + (f1 - f0) * s * s / 0.2f);
+    return (int16_t)(sinf(phase) * sinf(3.14159265f * t / 1600.f) * 7000.f);
+  }
   if (playing != Sound::Tone) return 0;
   float v = sinf(2.f * 3.14159265f * 440.f * (float)i / 16000.f) * 9000.f;  // 50 ms fade in and out
   size_t edge = i < 800 ? i : (16000 - i < 800 ? 16000 - i : 800);
   return (int16_t)(v * (float)edge / 800.f);
 }
 
-static bool updateAudio() {  // true when a sound just finished
+// Fills the speaker's whole buffer (80 ms at 24 kHz) each call, so a small drawing (BMO's moving
+// mouth) can run between two calls without a gap in the sound. True when a sound just finished.
+static bool updateAudio() {
   if (!audioActive) return false;
   if (millis() - audioLastProgress > 500) {
     stopAudio();
@@ -106,31 +120,51 @@ static bool updateAudio() {  // true when a sound just finished
     return true;
   }
   static int16_t pcm[TX_FRAMES * 2];
-  size_t total = leadFrames + bodyFrames + tailFrames, n = total - audioCursor;
-  if (n > TX_FRAMES) n = TX_FRAMES;
-  for (size_t i = 0; i < n; ++i) {
-    size_t pos = audioCursor + i;
-    int32_t v = pos >= leadFrames && pos - leadFrames < bodyFrames ? (int32_t)soundSample(pos - leadFrames) * cfg.volume / 100 : 0;
-    pcm[2 * i] = pcm[2 * i + 1] = (int16_t)v;  // same sound on both I2S slots
+  size_t total = leadFrames + bodyFrames + tailFrames;
+  for (size_t round = 0; round <= TX_DESC; round++) {
+    size_t n = total - audioCursor;
+    if (n > TX_FRAMES) n = TX_FRAMES;
+    for (size_t i = 0; i < n; ++i) {
+      size_t pos = audioCursor + i;
+      int32_t v = pos >= leadFrames && pos - leadFrames < bodyFrames ? (int32_t)soundSample(pos - leadFrames) * cfg.volume / 100 : 0;
+      pcm[2 * i] = pcm[2 * i + 1] = (int16_t)v;  // same sound on both I2S slots
+    }
+    size_t written = 0;
+    esp_err_t err = i2s_channel_write(audioTX, pcm, n * 4, &written, round ? 0 : 10);
+    if ((err != ESP_OK && err != ESP_ERR_TIMEOUT) || written % 4 || written > n * 4) {
+      stopAudio();
+      Serial.printf("I2S WRITE ERROR: %d\n", (int)err);
+      return true;
+    }
+    if (written) {
+      audioCursor += written / 4;
+      audioLastProgress = millis();
+    }
+    if (!ampOn && audioCursor >= TX_DESC * TX_FRAMES) {  // old DMA contents replaced by silence
+      digitalWrite(AMP_SD, HIGH);
+      ampOn = true;
+    }
+    if (audioCursor >= total) {
+      stopAudio();
+      return true;
+    }
+    if (written < n * 4) break;  // the buffer is full
   }
-  size_t written = 0;
-  esp_err_t err = i2s_channel_write(audioTX, pcm, n * 4, &written, 10);
-  if ((err != ESP_OK && err != ESP_ERR_TIMEOUT) || written % 4 || written > n * 4) {
-    stopAudio();
-    Serial.printf("I2S WRITE ERROR: %d\n", (int)err);
-    return true;
-  }
-  if (written) {
-    audioCursor += written / 4;
-    audioLastProgress = millis();
-  }
-  if (!ampOn && audioCursor >= TX_DESC * TX_FRAMES) {  // old DMA contents replaced by silence
-    digitalWrite(AMP_SD, HIGH);
-    ampOn = true;
-  }
-  if (audioCursor < total) return false;
-  stopAudio();
-  return true;
+  return false;
+}
+
+// 0..3: how loud BMO's voice is right now, for the moving mouth (what the speaker plays is about
+// one buffer behind what was last written).
+static int speechLevel() {
+  if (playing == Sound::Chirp) return 1 + millis() / 100 % 3;
+  if (playing != Sound::Reply || !replyPCM) return 0;
+  long pos = (long)audioCursor - (long)leadFrames - (long)(TX_DESC * TX_FRAMES);
+  if (pos < 0 || (size_t)pos >= bodyFrames) return 0;
+  long sum = 0;
+  int n = 0;
+  for (size_t i = (size_t)pos; i < bodyFrames && n < 600; i += 2, n++) sum += abs(replyPCM[i]);
+  long avg = n ? sum / n : 0;
+  return avg < 600 ? 0 : avg < 2200 ? 1 : avg < 5500 ? 2 : 3;
 }
 
 // ---------------------------------------------------------------- microphone
@@ -273,6 +307,7 @@ static bool updateMic() {  // true when the recording just ended (micEnd says wh
     Serial.println("MIC TIMEOUT");
   }
   if (micActive) return false;
+  if (micEnd == MicEnd::Silence && micCount > MIC_RATE * 13 / 10) micCount -= MIC_RATE * 7 / 10;  // keep 0.3 s of the quiet end
   static const char* const why[] = {"", "time limit", "you stopped talking", "no speech heard", "failed"};
   Serial.printf("RECORDED %.1f s (%s)\n", micCount / (float)MIC_RATE, why[(int)micEnd]);
   return true;

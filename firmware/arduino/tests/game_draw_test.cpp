@@ -68,6 +68,17 @@ class LovyanGFX {
   void fillCircle(int x0, int y0, int r, uint16_t c) {
     for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++) if (i * i + j * j <= r * r + r) dot(x0 + i, y0 + j, c);
   }
+  void fillEllipse(int x0, int y0, int rx, int ry, uint16_t c) {
+    for (int j = -ry; j <= ry; j++) for (int i = -rx; i <= rx; i++) if ((long)i * i * ry * ry + (long)j * j * rx * rx <= (long)rx * rx * ry * ry) dot(x0 + i, y0 + j, c);
+  }
+  void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
+    int minx = std::min({x0, x1, x2}), maxx = std::max({x0, x1, x2}), miny = std::min({y0, y1, y2}), maxy = std::max({y0, y1, y2});
+    auto e = [](int ax, int ay, int bx, int by, int px, int py) { return (long)(bx - ax) * (py - ay) - (long)(by - ay) * (px - ax); };
+    for (int y = miny; y <= maxy; y++) for (int x = minx; x <= maxx; x++) {
+      long a = e(x0, y0, x1, y1, x, y), b = e(x1, y1, x2, y2, x, y), d = e(x2, y2, x0, y0, x, y);
+      if ((a >= 0 && b >= 0 && d >= 0) || (a <= 0 && b <= 0 && d <= 0)) dot(x, y, c);
+    }
+  }
   void drawLine(int x0, int y0, int x1, int y1, uint16_t c) {
     int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
     for (;;) {
