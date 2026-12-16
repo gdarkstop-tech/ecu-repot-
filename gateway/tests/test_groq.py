@@ -132,7 +132,7 @@ def test_factory_defaults_to_groq_gpt_oss_when_a_groq_key_exists(monkeypatch):
     assert (s.llm_provider, s.stt_provider, s.groq_llm_model) == ("groq", "groq", "openai/gpt-oss-120b")
     assert s.tts_provider in ("mock", "espeak")  # the natural voice stays opt-in
     llm = build_llm(s)
-    assert (llm.name, llm.model, llm.params["reasoning_effort"]) == ("groq", "openai/gpt-oss-120b", "low")
+    assert (llm.name, llm.model, llm.params["reasoning_effort"]) == ("groq", "openai/gpt-oss-120b", "medium")
     monkeypatch.setenv("GROQ_LLM_MODEL", "openai/gpt-oss-20b")
     assert build_llm(Settings.from_env()).model == "openai/gpt-oss-20b"
     monkeypatch.setenv("LLM_PROVIDER", "anthropic")  # Anthropic stays available as an option

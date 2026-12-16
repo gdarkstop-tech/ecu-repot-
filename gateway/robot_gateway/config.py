@@ -67,7 +67,7 @@ class Settings:
 
     # Groq (one GROQ_API_KEY for speech recognition, the language model and the voice).
     groq_llm_model: str = "openai/gpt-oss-120b"
-    groq_reasoning_effort: str = "low"   # GPT-OSS: low = fastest, fewest tokens (free-plan friendly)
+    groq_reasoning_effort: str = "medium"  # GPT-OSS: medium = more correct facts; low = fastest, fewest tokens
     llm_max_tokens: int = 1024           # reasoning + answer, for OpenAI-compatible chat models
     llm_temperature: float = 0.6
     groq_tts_model_en: str = "canopylabs/orpheus-v1-english"
@@ -130,7 +130,7 @@ class Settings:
             llm_provider=(os.environ.get("LLM_PROVIDER") or default_ai).strip().lower(),
             tts_provider=(os.environ.get("TTS_PROVIDER") or default_tts).strip().lower(),
             groq_llm_model=os.environ.get("GROQ_LLM_MODEL") or "openai/gpt-oss-120b",
-            groq_reasoning_effort=os.environ.get("GROQ_REASONING_EFFORT", "low").strip().lower(),
+            groq_reasoning_effort=os.environ.get("GROQ_REASONING_EFFORT", "medium").strip().lower(),
             llm_max_tokens=_int("LLM_MAX_TOKENS", 1024),
             llm_temperature=_float("LLM_TEMPERATURE", 0.6),
             groq_tts_model_en=os.environ.get("GROQ_TTS_MODEL_EN") or "canopylabs/orpheus-v1-english",
