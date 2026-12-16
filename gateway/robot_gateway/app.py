@@ -3,6 +3,8 @@
   POST /v1/turns              body: audio/L16;rate=16000;channels=1   (the child's utterance)
   POST /v1/turns/text         body: {"text": "...", "lang": "en|ar|auto"}   (testing)
   GET  /v1/turns/{id}/audio   reply speech, PCM s16le mono, same device only, expires
+  With "X-Robot-Audio: inline" the two turn endpoints return the answer AND its voice in one
+  reply (application/x-bmo-turn, see inline_reply): one connection per turn for the robot.
   GET  /healthz               liveness + configuration status (never secrets)
 
 Every /v1 call needs "Authorization: Bearer <device token>". Run behind HTTPS (the hosting
@@ -18,9 +20,10 @@ import json
 import logging
 import os
 import re
+import struct
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
@@ -111,6 +114,15 @@ def robot_voice(value: str | None) -> str | None:
     return v if _VOICE_NAME.fullmatch(v) else None
 
 
+def _frame(kind: bytes, data: bytes) -> bytes:
+    """One frame of an inline turn reply: type byte, 4-byte little-endian length, data."""
+    return kind + struct.pack("<I", len(data)) + data
+
+
+def wants_inline(header: str | None) -> bool:
+    return (header or "").strip().lower() == "inline"
+
+
 def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = None,
                llm: LanguageModel | None = None, tts: TextToSpeech | None = None,
                registry: DeviceRegistry | None = None, stateless: bool | None = None,
@@ -174,12 +186,44 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
             log.warning("turn failed: status=%d code=%s", status, exc.code)
             raise HTTPException(status, {"error": exc.code}) from exc
 
-    def finish(dev: Device, session, mem: str, result) -> JSONResponse:
+    def inline_reply(dev: Device, body: dict) -> StreamingResponse:
+        """The answer and its voice in one reply (the robot sends X-Robot-Audio: inline): the robot
+        opens one TLS connection per turn instead of two (its second one could fail for lack of
+        memory: "connection refused"), and the voice is made right after the answer on this same
+        request. Body: b"BMO2", then frames of 1 type byte + 4-byte little-endian length + data:
+        J = the answer (the usual JSON, audio = {"inline": true, ...}), sent at once;
+        A = voice, PCM s16le (one frame per piece); E = the end, JSON ({"warning": code} if the
+        voice failed). Chunked on the wire: robots that ask for it read without busy-waiting."""
+        audio, voice = body.get("audio"), None
+        if isinstance(audio, dict) and audio.get("path"):
+            turn_id = audio["path"].rsplit("/", 2)[-2]  # /v1/turns/{id}/audio
+            voice = speech.stream(turn_id, dev.id) if valid_turn_id(turn_id) else None
+            body["audio"] = ({"inline": True, "format": "pcm_s16le", "sample_rate": voice[1]} if voice else None)
+        head = json.dumps(body, ensure_ascii=False).encode()
+
+        def frames():
+            yield b"BMO2" + _frame(b"J", head)
+            end: dict = {}
+            try:
+                for pcm in voice[0] if voice else ():
+                    if pcm:
+                        yield _frame(b"A", pcm)
+            except ProviderError as exc:  # the answer is already on the screen; it stays unspoken
+                end = {"warning": exc.code}
+                log.warning("inline voice failed: device=%s code=%s", dev.id, exc.code)
+            except Exception:  # noqa: BLE001 - the robot still gets a clean end
+                end = {"warning": "tts_failed"}
+                log.exception("inline voice failed: device=%s", dev.id)
+            yield _frame(b"E", json.dumps(end).encode())
+
+        return StreamingResponse(frames(), media_type="application/x-bmo-turn", headers={"Cache-Control": "no-store"})
+
+    def finish(dev: Device, session, mem: str, result, inline: bool = False) -> Response:
         if not result.body.get("ignore"):
             # Nothing changed on an ignored turn: no "ctx", so the robot keeps the one it has.
             result.body["ctx"] = memory.token_for(session)
         log.info("turn device=%s mem=%s %s", dev.id, mem, json.dumps(result.log_fields, ensure_ascii=False))
-        return JSONResponse(result.body)
+        return inline_reply(dev, result.body) if inline else JSONResponse(result.body)
 
     @app.get("/")
     def root() -> dict:
@@ -200,7 +244,8 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
                          x_robot_output: str | None = Header(default=None),
                          x_robot_context: str | None = Header(default=None),
                          x_robot_voice: str | None = Header(default=None),
-                         x_debug_transcript: str | None = Header(default=None)) -> JSONResponse:
+                         x_robot_audio: str | None = Header(default=None),
+                         x_debug_transcript: str | None = Header(default=None)) -> Response:
         rate = _parse_l16(request.headers.get("content-type"))
         if not limiter.allow(dev.id):
             raise HTTPException(429, {"error": "rate_limited"})
@@ -214,7 +259,7 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         session, mem = memory.load(dev.id, x_robot_context)
         result = await run_in_threadpool(run_or_502, pipeline.run_audio, session, pcm, rate, lang, age, debug, output,
                                          robot_voice(x_robot_voice))
-        return finish(dev, session, mem, result)
+        return finish(dev, session, mem, result, wants_inline(x_robot_audio))
 
     @app.post("/v1/turns/text")
     async def turn_text(request: Request, dev: Device = Depends(device_auth),
@@ -222,7 +267,8 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
                         x_robot_age: str | None = Header(default=None),
                         x_robot_output: str | None = Header(default=None),
                         x_robot_context: str | None = Header(default=None),
-                        x_robot_voice: str | None = Header(default=None)) -> JSONResponse:
+                        x_robot_voice: str | None = Header(default=None),
+                        x_robot_audio: str | None = Header(default=None)) -> Response:
         if not limiter.allow(dev.id):
             raise HTTPException(429, {"error": "rate_limited"})
         raw = await _read_limited(request, 8192)
@@ -238,11 +284,11 @@ def create_app(settings: Settings | None = None, *, stt: SpeechToText | None = N
         session, mem = memory.load(dev.id, x_robot_context)
         if data.get("preview") is True:  # "this is my voice" in the requested voice (no model call)
             result = await run_in_threadpool(run_or_502, pipeline.run_preview, session, lang, voice, output)
-            return finish(dev, session, mem, result)
+            return finish(dev, session, mem, result, wants_inline(x_robot_audio))
         if not text.strip() or len(text) > settings.max_text_chars:
             raise HTTPException(400, {"error": "bad_text_length"})
         result = await run_in_threadpool(run_or_502, pipeline.run_text, session, text, lang, age, output, voice)
-        return finish(dev, session, mem, result)
+        return finish(dev, session, mem, result, wants_inline(x_robot_audio))
 
     @app.post("/v1/diag/speech")
     async def speech_check(request: Request, dev: Device = Depends(device_auth)) -> JSONResponse:

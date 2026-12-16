@@ -66,6 +66,10 @@ class StoredSpeech:
         item = self.store.take(turn_id, device_id)
         return None if item is None else (item.pcm, item.rate)
 
+    def stream(self, turn_id: str, device_id: str) -> tuple[Iterator[bytes], int] | None:
+        item = self.fetch(turn_id, device_id)
+        return None if item is None else (iter([item[0]]), item[1])
+
 
 class TicketSpeech:
     mode = "ticket"
@@ -95,26 +99,41 @@ class TicketSpeech:
             cut = cut[: int(len(cut) * 0.8)].rsplit(" ", 1)[0]  # very long reply: speak its beginning
         return None
 
-    def fetch(self, turn_id: str, device_id: str, now: float | None = None) -> tuple[bytes, int] | None:
+    def stream(self, turn_id: str, device_id: str, now: float | None = None) -> tuple[Iterator[bytes], int] | None:
+        """The voice piece by piece. Nothing is synthesised until the iterator is used; an error on
+        the first piece is raised from it, a later one just ends it. None for a bad ticket."""
         t = self.sealer.open(turn_id, device_id, TICKET_MAX_CHARS)
         now = time.time() if now is None else now
         if t is None or not isinstance(t.get("e"), int) or t["e"] < now or not isinstance(t.get("x"), str):
             return None
         lang = t.get("l") if t.get("l") in ("en", "ar") else "en"
         voice = t.get("v") if isinstance(t.get("v"), str) else None
-        chunked = getattr(self.tts, "synthesize_chunks", None)
-        if chunked is None:
-            speech = self.tts.synthesize(t["x"], lang, voice)
-            if speech.sample_rate != t.get("r"):
+        rate = t.get("r")
+
+        def pcm() -> Iterator[bytes]:
+            chunked = getattr(self.tts, "synthesize_chunks", None)
+            if chunked is None:
+                speech = self.tts.synthesize(t["x"], lang, voice)
+                if speech.sample_rate != rate:
+                    raise ProviderError("tts_rate_mismatch", retryable=False)
+                yield _bounded(speech.pcm)
+                return
+            pieces = iter(chunked(t["x"], lang, voice))
+            first = next(pieces, None)
+            if first is None:
+                return
+            if first.sample_rate != rate:
                 raise ProviderError("tts_rate_mismatch", retryable=False)
-            return _bounded(speech.pcm), speech.sample_rate
-        pieces = iter(chunked(t["x"], lang, voice))
-        first = next(pieces, None)  # ProviderError here becomes the HTTP status of the GET
-        if first is None:
-            return b"", t["r"]
-        if first.sample_rate != t.get("r"):
-            raise ProviderError("tts_rate_mismatch", retryable=False)
-        return b"".join(_pieces(itertools.chain([first], pieces))), first.sample_rate
+            yield from _pieces(itertools.chain([first], pieces))
+
+        return pcm(), rate
+
+    def fetch(self, turn_id: str, device_id: str, now: float | None = None) -> tuple[bytes, int] | None:
+        item = self.stream(turn_id, device_id, now)
+        if item is None:
+            return None
+        pcm, rate = item
+        return b"".join(pcm), rate  # a ProviderError on the first piece becomes the GET's HTTP status
 
 
 def _pieces(pieces) -> Iterator[bytes]:

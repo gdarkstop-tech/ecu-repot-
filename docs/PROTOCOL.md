@@ -161,6 +161,24 @@ turns starts fresh.
   without a pause while it waits for the next chunk, and a 5 s wait there restarted the robot
   (task watchdog). Gateway 0.8.2 and later.
 
+### One connection per turn: `X-Robot-Audio: inline` (gateway 0.9.0, firmware V21.2)
+
+A robot that sends `X-Robot-Audio: inline` on `POST /v1/turns` or `/v1/turns/text` gets the answer
+and its voice in the same reply, so it opens one TLS connection per turn instead of two (on the
+ESP32 the second one could fail for lack of memory: "connection refused"), and the voice is made
+right after the answer on the same request. Errors before the answer (STT, model, 401, 429) are
+the usual HTTP errors. On success: `200`, `Content-Type: application/x-bmo-turn`, chunked, body:
+
+```
+"BMO2"  then frames:  type (1 byte)  length (4 bytes, little-endian)  data
+  J   the answer: the usual JSON; "audio" is {"inline": true, "format": "pcm_s16le", "sample_rate": 24000}
+      (null when there is no voice); sent as soon as the answer exists
+  A   voice, PCM s16le mono at that rate (one frame per piece; zero or more)
+  E   the end: JSON, {} or {"warning": "tts_rate_limited"} when the voice failed
+```
+
+Unknown frame types are skipped by their length. Voice pieces are synthesised in parallel (0.9.0).
+
 ### `GET /v1/turns/{id}/audio`
 
 Reply speech, `audio/L16;rate=N;channels=1`. Only the device that made the turn can fetch it;

@@ -295,9 +295,12 @@ def test_tts_errors(monkeypatch, caplog):
     with pytest.raises(ProviderError) as e:
         groq_tts(FakeGroq(speech=lambda b, n: httpx.Response(200, content=b"not audio"))).synthesize("Hi there.", "en")
     assert e.value.code == "tts_bad_audio"
-    # a later piece failing keeps what was already synthesised
-    partial = groq_tts(FakeGroq(speech=lambda b, n: httpx.Response(200, content=wav(0.3)) if n == 1
-                                else rate_limited("60"))).synthesize("First sentence here. " * 15, "en")
+    # a later piece failing keeps what was already synthesised (pieces are requested in parallel,
+    # so the fake decides by the piece, not by the order the requests arrive in)
+    long_text = "First sentence here. " * 15
+    first_piece = groq_tts(FakeGroq()).pieces(long_text, "en")[0]
+    partial = groq_tts(FakeGroq(speech=lambda b, n: httpx.Response(200, content=wav(0.3)) if b["input"] == first_piece
+                                else rate_limited("60"))).synthesize(long_text, "en")
     assert len(partial.pcm) == 2 * int(0.3 * 24000)
     assert FAKE_KEY not in caplog.text
 
@@ -337,6 +340,76 @@ def test_speaker_robot_gets_24k_speech_in_one_body_from_any_instance():
     expected = sum(int(0.02 * len(i) * 24000) for i in inputs) + int(0.12 * 24000) * (len(inputs) - 1)
     assert len(got.content) == 2 * expected                                # every piece + gaps, whole samples
     assert b.get(audio["path"], headers={"Authorization": f"Bearer {OTHER}"}).status_code == 404
+
+
+def bmo_frames(raw: bytes) -> list[tuple[str, bytes]]:
+    """Splits an inline turn reply (b"BMO2" + frames of type, 4-byte length, data)."""
+    assert raw[:4] == b"BMO2"
+    out, i = [], 4
+    while i < len(raw):
+        kind, size = chr(raw[i]), struct.unpack("<I", raw[i + 1:i + 5])[0]
+        out.append((kind, raw[i + 5:i + 5 + size]))
+        i += 5 + size
+    assert i == len(raw)
+    return out
+
+
+def test_inline_turn_sends_answer_then_voice_on_one_connection():
+    fake = FakeGroq()
+    c = gateway(tts=groq_tts(fake))
+    r = c.post("/v1/turns/text", headers={**AUTH, "X-Robot-Audio": "inline"}, json={"text": "tell me a story"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/x-bmo-turn"
+    frames = bmo_frames(r.content)
+    kinds = [k for k, _ in frames]
+    assert kinds[0] == "J" and kinds[-1] == "E" and set(kinds[1:-1]) == {"A"}
+    body = json.loads(frames[0][1])
+    assert body["audio"] == {"inline": True, "format": "pcm_s16le", "sample_rate": 24000}
+    assert body["reply_text"].startswith("Once upon a time") and body["ctx"]
+    inputs = [x["input"] for x in fake.bodies("/audio/speech")]
+    expected = sum(int(0.02 * len(i) * 24000) for i in inputs) + int(0.12 * 24000) * (len(inputs) - 1)
+    assert sum(len(d) for k, d in frames if k == "A") == 2 * expected
+    assert json.loads(frames[-1][1]) == {}
+    # the same request without the header: the usual JSON with a path to fetch
+    plain = c.post("/v1/turns/text", headers=AUTH, json={"text": "tell me a story"})
+    assert plain.headers["content-type"] == "application/json" and plain.json()["audio"]["path"]
+
+
+def test_inline_turn_voice_failure_is_reported_in_the_end_frame():
+    c = gateway(tts=groq_tts(FakeGroq(speech=lambda b, n: rate_limited("60"))))
+    r = c.post("/v1/turns/text", headers={**AUTH, "X-Robot-Audio": "inline"}, json={"text": "tell me a story"})
+    frames = bmo_frames(r.content)
+    assert [k for k, _ in frames] == ["J", "E"]
+    assert json.loads(frames[0][1])["reply_text"]  # the answer is still shown
+    assert json.loads(frames[1][1]) == {"warning": "tts_rate_limited"}
+
+
+def test_text_only_robot_gets_no_voice_inline_either():
+    fake = FakeGroq()
+    r = gateway(tts=groq_tts(fake)).post("/v1/turns/text", headers={**AUTH, "X-Robot-Audio": "inline",
+                                                                   "X-Robot-Output": "text"}, json={"text": "hi"})
+    frames = bmo_frames(r.content)
+    assert [k for k, _ in frames] == ["J", "E"] and json.loads(frames[0][1])["audio"] is None
+    assert fake.bodies("/audio/speech") == []
+
+
+def test_voice_pieces_are_made_in_parallel():
+    import threading
+    import time as _time
+    lock, active, peak = threading.Lock(), [0], [0]
+
+    def slow(body, n):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        _time.sleep(0.2)
+        with lock:
+            active[0] -= 1
+        return httpx.Response(200, content=wav(0.1), headers={"content-type": "audio/wav"})
+
+    tts = groq_tts(FakeGroq(speech=slow), max_chunks=2)
+    t0 = _time.monotonic()
+    sp = tts.synthesize("This is a sentence that keeps going for a while. " * 12, "en")
+    assert peak[0] == 2 and _time.monotonic() - t0 < 0.35 and len(sp.pcm) > 0
 
 
 def test_tts_rate_limit_on_audio_fetch_is_a_clear_429():

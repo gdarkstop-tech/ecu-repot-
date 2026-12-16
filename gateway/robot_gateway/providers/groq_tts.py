@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterator
 
 import httpx
@@ -157,22 +158,31 @@ class GroqOrpheusTTS:
         return limit_peak(resample(pcm, rate, self.rate))
 
     def synthesize_chunks(self, text: str, language: str, voice: str | None = None) -> Iterator[Speech]:
-        """Yields one Speech per piece, so playback can start after the first one. An error on the
-        first piece propagates; a later one ends the answer early (what was spoken stays spoken)."""
+        """Yields one Speech per piece, in order. All pieces are requested at once (in parallel), so
+        a two-piece answer takes about as long as one (Arabic: ~2.5 s instead of ~5 s). An error on
+        the first piece propagates; a later one ends the answer early (what was spoken stays spoken)."""
         lang = "ar" if language == "ar" else "en"
         name = self.voice_for(lang, voice)
         pieces = self.pieces(text, lang)
-        with httpx.Client(base_url=self.base_url, headers={"Authorization": f"Bearer {self.key}"},
-                          timeout=self.timeout, transport=self.transport) as client:
-            for i, piece in enumerate(pieces):
+        if not pieces:
+            return
+        client = httpx.Client(base_url=self.base_url, headers={"Authorization": f"Bearer {self.key}"},
+                              timeout=self.timeout, transport=self.transport)
+        pool = ThreadPoolExecutor(max_workers=len(pieces), thread_name_prefix="tts")
+        try:
+            jobs = [pool.submit(self._one, client, piece, lang, name) for piece in pieces]
+            for i, job in enumerate(jobs):
                 try:
-                    pcm = self._one(client, piece, lang, name)
+                    pcm = job.result()
                 except ProviderError:
                     if i == 0:
                         raise
                     log.warning("tts stopped after %d of %d pieces", i, len(pieces))
                     return
                 yield Speech((silence(GAP_SECONDS, self.rate) if i else b"") + pcm, self.rate)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)  # never wait for pieces no longer wanted
+            client.close()
 
     def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
         return Speech(b"".join(s.pcm for s in self.synthesize_chunks(text, language, voice)), self.rate)
