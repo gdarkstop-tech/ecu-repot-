@@ -222,8 +222,9 @@ Severity: 🔴 breaks a main feature, 🟠 serious, 🟡 minor.
   the front); a broken or silent sensor → stop and disarm. Unit-tested (`classifyRange`).
 - **Talk again = send now**; Talk while BMO speaks = interrupt it and listen.
 - **Screen speed test**: `SPI 2`, `SPI 4`... (saved). If the picture breaks: `SPI 1`, or hold
-  **Stop** while powering on (resets to 1 MHz).
-- `SCREEN` restarts the screen; `HEAL OFF` turns the band repair off.
+  **Stop** while powering on (resets to 1 MHz). *(Removed in V19.7: the screen stays at 1 MHz.)*
+- `SCREEN` restarts the screen; `HEAL OFF` turns the band repair off. *(`HEAL` removed in V19.7:
+  the repair is always on.)*
 
 ### Unchanged on purpose
 
@@ -237,8 +238,9 @@ Pins and wiring (no GPIO changes), NVS (only BMO's own namespaces `bmo18settings
 1. ~~Distance sensor in open space~~: decided. "Nothing in range" (status 4) now counts as
    clear; "too close" (status 3) and near weak readings count as blocked; I2C/hardware errors
    still disarm.
-2. **Screen speed.** Everything is 1 MHz until you test faster speeds with the capacitor
-   installed (step 10). Even 4 MHz would make every screen change 4× faster.
+2. **Screen speed.** The screen runs at a fixed 1 MHz (the `SPI` test command was removed in
+   V19.7). A faster speed needs a firmware change and a long test with the 1000 µF capacitor
+   installed. Even 4 MHz would make every screen change 4× faster.
 3. **Gateway Arabic maths (not firmware).** "ما حاصل جمع سبعة وخمسة؟" gets a maths *drill*
    instead of "12": the word "جمع" switches the tutor to maths practice, and "وخمسة" (with the
    attached "و") is not parsed. "كم سبعة زائد خمسة؟" works. This needs a gateway fix + deploy.
@@ -264,7 +266,7 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
    `BMO 19.7 starting (last restart: ...)`, `BMO 19.7 ready` and `screen=1 buttons=1 mic=1 speaker=1 range=1 pwm=1 motorSafety=1 bluetooth=1`,
    then `WIFI CONNECTED | IP ...`. Send `STATUS`: `config: wifi=set token=set`.
    *If it says LocalConfig.h looks empty, copy your filled one into the folder.*
-2. **Buttons**: hold Talk 1 s (or press Mute) → "Microphone on: press Talk" (face changes from
+2. **Buttons**: hold Talk 1 s → "Microphone on: press Talk" (face changes from
    `muted` to `neutral`); hold Talk 1 s again → "Microphone off". Stop → "Stopped". Each press
    reacts once, even right after a face change. The eyes blink every 4–7 s.
 3. **Speaker**: `TONE` → a clear 1 s beep. `VOLUME 40` / `VOLUME 80` change the loudness.
@@ -296,15 +298,14 @@ unplug the motor wires from the DRV8833 OUT pins until step 9.
     → stops at once. In open space it keeps driving (`DIST` says "nothing in front"). Drive
     slowly towards a wall or hold a hand 15 cm in front → the wheels stop at once by themselves;
     pulling the stick back still reverses. Stop button → disarmed. Controller off → disarmed.
-12. **Screen speed (optional)**: `SPI 2`, wait 5 minutes; `SPI 4`, wait 5 minutes. Note the
-    highest speed with no wrong pixels. If it breaks: `SPI 1` or hold Stop at power-on.
-13. **Long run**: leave it on the face page 30 minutes. Note any stray lines or wrong colours
-    (the band repair should remove them within 24 s). There should be no sideways copy, and
-    a white screen should come back within about half a second. If the board restarts instead,
+12. **Long run**: leave it on the face page 30 minutes. Note any stray lines or wrong colours
+    (the row repair should remove them within 24 s, and AUTORESET restarts the screen every
+    60 s). There should be no sideways copy, and a white screen should come back within about
+    half a second. If the board restarts instead,
     the screen says `Restarted: ...` 10 s later: send `STATUS` and tell me the reason.
 
-Send back: the Serial log of each failed step, which `FLIP` was needed, the highest good `SPI`
-speed, and the `MIC ... floor=` values when quiet and when talking.
+Send back: the Serial log of each failed step, which `FLIP` was needed, and the `MIC ... floor=`
+values when quiet and when talking.
 
 ## Serial commands
 
@@ -327,6 +328,6 @@ speed, and the `MIC ... floor=` values when quiet and when talking.
 | `Buttons.h` | button task |
 | `BMO_Network.h` | Wi-Fi, gateway, camera, diagnostics (background task) |
 | `Controller.h` | Xbox controllers (Bluetooth task), motors and driving rules |
-| `Games.h`, `Chess.h`, `BoardLogic.h` | the 7 games |
+| `Games.h`, `BoardLogic.h` | the 3 games: XO, 4 in a Row, Ping Pong |
 | `Face.h` | face and the message area (English/Arabic) |
 | `Interface.h` | pages, input, Serial commands, network results |
