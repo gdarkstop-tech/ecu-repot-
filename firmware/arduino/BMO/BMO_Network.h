@@ -206,14 +206,31 @@ static void capturePhoto(NetResult& r) {
 }
 
 // ---------------------------------------------------------------- one conversation turn
-// The reply's voice: GET audio/L16 (24 kHz mono) from the gateway.
+static String freeRam() {  // internal RAM: a TLS connection needs about 40 KB of it
+  return String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB free, largest block " +
+         String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024) + " KB";
+}
+
+// The reply's voice: GET audio/L16 (24 kHz mono) from the gateway. A connection that cannot be
+// opened (on the robot: "connection refused" right after a good answer) is tried once more.
 static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
   WiFiClientSecure tls;
   HTTPClient a;
-  if (!beginGateway(a, tls, path, 20000)) return (void)(r.error = "Voice request failed to start");
-  const char* keys[] = {"Content-Type"};
-  a.collectHeaders(keys, 1);
-  int s = a.GET();
+  int s = 0;
+  uint32_t t0 = millis();
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    if (!beginGateway(a, tls, path, 20000)) return (void)(r.error = "Voice request failed to start");
+    const char* keys[] = {"Content-Type"};
+    a.collectHeaders(keys, 1);
+    s = a.GET();
+    if (s != HTTPC_ERROR_CONNECTION_REFUSED || netCancelled) break;
+    char why[96] = "";
+    tls.lastError(why, sizeof(why));
+    Serial.printf("AI audio: could not connect (try %d): %s | RAM %s\n", attempt, why, freeRam().c_str());
+    a.end();
+    tls.stop();
+    if (attempt == 1) delay(500);
+  }
   String ct = a.header("Content-Type");
   Serial.printf("AI audio HTTP %d, %s\n", s, ct.c_str());
   if (s != 200) {
@@ -229,6 +246,7 @@ static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
   a.end();
   if (netCancelled) return;
   if (got < 0 || audio.overflow || audio.used < 2) return (void)(r.error = audio.overflow ? "Voice answer too long" : "Voice download failed");
+  Serial.printf("AI audio: %u KB in %lu ms\n", (unsigned)(audio.used / 1024), (unsigned long)(millis() - t0));
   r.rate = rate;
   r.samples = audio.used / 2;
   r.pcm = (int16_t*)audio.take();
@@ -237,47 +255,59 @@ static void fetchAudio(const String& path, uint32_t rate, NetResult& r) {
 static void runTurn(const NetRequest& q, NetResult& r) {
   if (!gatewayReady(r)) return;
   bool text = q.job == NetJob::TextTurn;
-  WiFiClientSecure tls;
-  HTTPClient h;
-  if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) return (void)(r.error = "Gateway request failed to start");
-  h.addHeader("X-Robot-Lang", q.lang);
-  if (q.voice.length()) h.addHeader("X-Robot-Voice", q.voice);
-  if (q.context.length()) h.addHeader("X-Robot-Context", q.context);
-  int status;
-  if (text) {
-    JsonDocument d;
-    d["text"] = q.text;
-    d["lang"] = q.lang;
-    String body;
-    serializeJson(d, body);
-    h.addHeader("Content-Type", "application/json");
-    status = h.POST(body);
-  } else {
-    h.addHeader("Content-Type", "audio/L16;rate=16000;channels=1");
-    status = h.POST((uint8_t*)micPCM, q.samples * 2);
+  String path, warning;
+  uint32_t rate = 24000;
+  {  // the question and the reply live only in this block: their memory is free again before the
+     // voice download, which needs a second TLS connection (~40 KB of internal RAM)
+    BoundedSink json(48 * 1024);
+    {
+      WiFiClientSecure tls;
+      HTTPClient h;
+      if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) return (void)(r.error = "Gateway request failed to start");
+      h.addHeader("X-Robot-Lang", q.lang);
+      if (q.voice.length()) h.addHeader("X-Robot-Voice", q.voice);
+      if (q.context.length()) h.addHeader("X-Robot-Context", q.context);
+      int status;
+      uint32_t t0 = millis();
+      if (text) {
+        JsonDocument d;
+        d["text"] = q.text;
+        d["lang"] = q.lang;
+        String body;
+        serializeJson(d, body);
+        h.addHeader("Content-Type", "application/json");
+        status = h.POST(body);
+      } else {
+        h.addHeader("Content-Type", "audio/L16;rate=16000;channels=1");
+        status = h.POST((uint8_t*)micPCM, q.samples * 2);
+      }
+      Serial.printf("AI turn HTTP %d in %lu ms\n", status, (unsigned long)(millis() - t0));
+      if (status != 200) {
+        r.error = httpProblem(status, &h);
+        r.rateLimited = status == 429;
+        return h.end();
+      }
+      int got = h.writeToStream(&json);
+      h.end();
+      if (got < 0 || json.overflow || !json.used) return (void)(r.error = "AI reply could not be read");
+    }
+    if (netCancelled) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, json.bytes, json.used)) return (void)(r.error = "AI reply could not be read");
+    r.ignore = doc["ignore"] | false;
+    r.lang = (const char*)(doc["lang"] | "");
+    r.text = (const char*)(doc["reply_text"] | "");
+    r.emotion = (const char*)(doc["emotion"] | "");
+    r.transcript = text ? q.text : String((const char*)(doc["transcript"] | ""));
+    r.display = (const char*)(doc["display"]["long_text"] | "");
+    r.displayRtl = doc["display"]["long_rtl"] | false;
+    const char* ctx = doc["ctx"] | "";
+    r.ctx = bmo::ctxAction(doc["ctx"].is<const char*>(), ctx);
+    if (r.ctx == bmo::CtxAction::Replace) r.context = ctx;
+    path = (const char*)(doc["audio"]["path"] | "");
+    rate = doc["audio"]["sample_rate"] | 24000;
+    warning = (const char*)(doc["warnings"][0] | "");
   }
-  Serial.printf("AI turn HTTP %d\n", status);
-  if (status != 200) {
-    r.error = httpProblem(status, &h);
-    r.rateLimited = status == 429;
-    return h.end();
-  }
-  BoundedSink json(48 * 1024);
-  int got = h.writeToStream(&json);
-  h.end();
-  if (netCancelled) return;
-  JsonDocument doc;
-  if (got < 0 || json.overflow || !json.used || deserializeJson(doc, json.bytes, json.used)) return (void)(r.error = "AI reply could not be read");
-  r.ignore = doc["ignore"] | false;
-  r.lang = (const char*)(doc["lang"] | "");
-  r.text = (const char*)(doc["reply_text"] | "");
-  r.emotion = (const char*)(doc["emotion"] | "");
-  r.transcript = text ? q.text : String((const char*)(doc["transcript"] | ""));
-  r.display = (const char*)(doc["display"]["long_text"] | "");
-  r.displayRtl = doc["display"]["long_rtl"] | false;
-  const char* ctx = doc["ctx"] | "";
-  r.ctx = bmo::ctxAction(doc["ctx"].is<const char*>(), ctx);
-  if (r.ctx == bmo::CtxAction::Replace) r.context = ctx;
   if (r.ignore || netCancelled) return;
   // Only an exact phrase of what the child said takes a photo, never the AI's own answer.
   if (bmo::isCameraCommand(r.transcript.c_str()) && cameraConfigured()) {
@@ -285,14 +315,12 @@ static void runTurn(const NetRequest& q, NetResult& r) {
     if (!r.jpeg) Serial.println("CAMERA: " + r.error);
     r.error = "";
   }
-  String path = (const char*)(doc["audio"]["path"] | "");
   if (!path.length()) {  // text-only answer: the gateway puts the reason in "warnings"
-    String why = (const char*)(doc["warnings"][0] | "");
-    r.error = "the gateway sent no voice" + (why.length() ? " (" + why + ")" : String(""));
+    r.error = "the gateway sent no voice" + (warning.length() ? " (" + warning + ")" : String(""));
   } else if (!bmo::safeAudioPath(path.c_str())) {
     r.error = "Voice path refused";
   } else {
-    fetchAudio(path, doc["audio"]["sample_rate"] | 24000, r);
+    fetchAudio(path, rate, r);
   }
 }
 
