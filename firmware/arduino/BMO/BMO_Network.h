@@ -264,63 +264,154 @@ static void sendEarly(NetResult& r) {
   freeResult(e);
 }
 
+// The gateway's answer (the JSON of a turn) into r, and where its voice is.
+struct VoiceInfo {
+  String path, warning;  // path: the old way (a second request); warning: why there is no voice
+  uint32_t rate = 24000;
+  bool inlined = false;  // the voice follows in the same reply
+};
+static bool takeAnswer(const uint8_t* json, size_t n, bool text, const NetRequest& q, NetResult& r, VoiceInfo& v) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json, n)) return false;
+  r.ignore = doc["ignore"] | false;
+  r.lang = (const char*)(doc["lang"] | "");
+  r.text = (const char*)(doc["reply_text"] | "");
+  r.emotion = (const char*)(doc["emotion"] | "");
+  r.transcript = text ? q.text : String((const char*)(doc["transcript"] | ""));
+  r.display = (const char*)(doc["display"]["long_text"] | "");
+  r.displayRtl = doc["display"]["long_rtl"] | false;
+  const char* ctx = doc["ctx"] | "";
+  r.ctx = bmo::ctxAction(doc["ctx"].is<const char*>(), ctx);
+  if (r.ctx == bmo::CtxAction::Replace) r.context = ctx;
+  v.path = (const char*)(doc["audio"]["path"] | "");
+  v.inlined = doc["audio"]["inline"] | false;
+  v.rate = doc["audio"]["sample_rate"] | 24000;
+  v.warning = (const char*)(doc["warnings"][0] | "");
+  return true;
+}
+
+static String noVoiceWhy(const String& warning) {
+  if (warning.indexOf("rate_limited") >= 0) return "Voice quota used up for today: answer shown as text";
+  return "the gateway sent no voice" + (warning.length() ? " (" + warning + ")" : String(""));
+}
+
+// Gateway 0.9+: the answer and then its voice come in this one reply (docs/PROTOCOL.md, "One
+// connection per turn"), so BMO needs one TLS connection per turn, not two: the second one could
+// fail for lack of memory ("Voice failed: connection refused"). The text goes to the screen as
+// soon as it arrives; the voice is read on. True when the child asked for a photo.
+static bool inlineTurn(HTTPClient& h, const NetRequest& q, NetResult& r, bool text) {
+  BodyReader body(h, 30000);
+  char type = 0;
+  uint32_t len = 0;
+  VoiceInfo v;
+  {
+    if (!frameStart(body) || !frameHead(body, type, len) || type != 'J' || len > 48 * 1024)
+      return (void)(r.error = "AI reply could not be read"), false;
+    BoundedSink json(len + 1);
+    if (!json.bytes || !body.exact(json.bytes, len) || !takeAnswer(json.bytes, len, text, q, r, v))
+      return (void)(r.error = "AI reply could not be read"), false;
+  }
+  if (r.ignore || netCancelled) return false;
+  r.command = bmo::voiceCommand(r.transcript.c_str());
+  if (r.command) return false;  // "play chess": done on BMO; closing the connection drops the voice
+  // Only an exact phrase of what the child said takes a photo, never the AI's own answer.
+  bool photo = bmo::isCameraCommand(r.transcript.c_str()) && cameraConfigured();
+  if (!v.inlined) return (void)(r.error = noVoiceWhy(v.warning)), photo;
+  if (!photo) sendEarly(r);  // the text and face now (with a photo, all come together)
+  netStage(NS_VOICE);
+  uint32_t t0 = millis();
+  BoundedSink audio(3 * 1024 * 1024);  // ~60 s at 24 kHz
+  String problem;
+  for (bool end = false; !end && !netCancelled;) {
+    if (!frameHead(body, type, len)) {
+      problem = "Voice download failed";
+      break;
+    }
+    if (type == 'A') {
+      if (!audio.bytes || len > audio.cap - audio.used) {
+        problem = "Voice answer too long";
+        break;
+      }
+      if (!body.exact(audio.bytes + audio.used, len)) {
+        problem = "Voice download failed";
+        break;
+      }
+      audio.used += len;
+    } else if (type == 'E') {
+      BoundedSink e(len + 1);
+      JsonDocument d;
+      if (e.bytes && len <= 1024 && body.exact(e.bytes, len) && !deserializeJson(d, e.bytes, len))
+        v.warning = (const char*)(d["warning"] | "");
+      end = true;
+    } else if (!body.skip(len)) {  // a frame type from a newer gateway
+      problem = "Voice download failed";
+      break;
+    }
+  }
+  if (netCancelled) return false;
+  audio.used &= ~(size_t)1;  // whole samples
+  Serial.printf("AI voice: %u KB in %lu ms on the same connection%s%s\n", (unsigned)(audio.used / 1024),
+                (unsigned long)(millis() - t0), problem.length() ? " - " : "", problem.c_str());
+  if (audio.used < 2) return (void)(r.error = problem.length() ? problem : noVoiceWhy(v.warning)), photo;
+  r.rate = v.rate;  // what arrived is spoken, even if the rest did not come
+  r.samples = audio.used / 2;
+  r.pcm = (int16_t*)audio.take();
+  return photo;
+}
+
 static void runTurn(const NetRequest& q, NetResult& r) {
   if (!gatewayReady(r)) return;
   bool text = q.job == NetJob::TextTurn;
-  String path, warning;
-  uint32_t rate = 24000;
+  VoiceInfo v;
   netStage(NS_ASK);
-  {  // the question and the reply live only in this block: their memory is free again before the
-     // voice download, which needs a second TLS connection (~40 KB of internal RAM)
-    BoundedSink json(48 * 1024);
-    {
-      WiFiClientSecure tls;
-      HTTPClient h;
-      if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) return (void)(r.error = "Gateway request failed to start");
-      h.addHeader("X-Robot-Lang", q.lang);
-      if (q.voice.length()) h.addHeader("X-Robot-Voice", q.voice);
-      if (q.context.length()) h.addHeader("X-Robot-Context", q.context);
-      int status;
-      uint32_t t0 = millis();
-      if (text) {
-        JsonDocument d;
-        d["text"] = q.text;
-        d["lang"] = q.lang;
-        String body;
-        serializeJson(d, body);
-        h.addHeader("Content-Type", "application/json");
-        status = h.POST(body);
-      } else {
-        h.addHeader("Content-Type", "audio/L16;rate=16000;channels=1");
-        status = h.POST((uint8_t*)micPCM, q.samples * 2);
-      }
-      Serial.printf("AI turn HTTP %d in %lu ms\n", status, (unsigned long)(millis() - t0));
-      if (status != 200) {
-        r.error = httpProblem(status, &h);
-        r.rateLimited = status == 429;
-        return h.end();
-      }
-      netStage(NS_ANSWER);
-      int got = readBody(h, json, 30000);
-      h.end();
-      if (got <= 0) return (void)(r.error = "AI reply could not be read");
+  {  // the connection and the reply live only in this block: with an older gateway, their memory
+     // is free again before the voice download, which needs a second TLS connection
+    WiFiClientSecure tls;
+    HTTPClient h;
+    if (!beginGateway(h, tls, text ? "/v1/turns/text" : "/v1/turns", 30000)) return (void)(r.error = "Gateway request failed to start");
+    h.addHeader("X-Robot-Lang", q.lang);
+    h.addHeader("X-Robot-Audio", "inline");  // the voice in this same reply (gateway 0.9+)
+    if (q.voice.length()) h.addHeader("X-Robot-Voice", q.voice);
+    if (q.context.length()) h.addHeader("X-Robot-Context", q.context);
+    int status;
+    uint32_t t0 = millis();
+    if (text) {
+      JsonDocument d;
+      d["text"] = q.text;
+      d["lang"] = q.lang;
+      String body;
+      serializeJson(d, body);
+      h.addHeader("Content-Type", "application/json");
+      status = h.POST(body);
+    } else {
+      h.addHeader("Content-Type", "audio/L16;rate=16000;channels=1");
+      status = h.POST((uint8_t*)micPCM, q.samples * 2);
     }
-    if (netCancelled) return;
-    JsonDocument doc;
-    if (deserializeJson(doc, json.bytes, json.used)) return (void)(r.error = "AI reply could not be read");
-    r.ignore = doc["ignore"] | false;
-    r.lang = (const char*)(doc["lang"] | "");
-    r.text = (const char*)(doc["reply_text"] | "");
-    r.emotion = (const char*)(doc["emotion"] | "");
-    r.transcript = text ? q.text : String((const char*)(doc["transcript"] | ""));
-    r.display = (const char*)(doc["display"]["long_text"] | "");
-    r.displayRtl = doc["display"]["long_rtl"] | false;
-    const char* ctx = doc["ctx"] | "";
-    r.ctx = bmo::ctxAction(doc["ctx"].is<const char*>(), ctx);
-    if (r.ctx == bmo::CtxAction::Replace) r.context = ctx;
-    path = (const char*)(doc["audio"]["path"] | "");
-    rate = doc["audio"]["sample_rate"] | 24000;
-    warning = (const char*)(doc["warnings"][0] | "");
+    Serial.printf("AI turn HTTP %d in %lu ms\n", status, (unsigned long)(millis() - t0));
+    if (status != 200) {
+      r.error = httpProblem(status, &h);
+      r.rateLimited = status == 429;
+      return h.end();
+    }
+    netStage(NS_ANSWER);
+    if (h.header("Content-Type").startsWith("application/x-bmo-turn")) {
+      bool photo = inlineTurn(h, q, r, text);
+      h.end();
+      if (photo && !netCancelled) {
+        String why = r.error;  // the voice's problem, if any
+        capturePhoto(r);
+        if (!r.jpeg) Serial.println("CAMERA: " + r.error);
+        r.error = why;
+      }
+      return;
+    }
+    BoundedSink json(48 * 1024);  // an older gateway: the answer only
+    int got = readBody(h, json, 30000);
+    h.end();
+    if (got <= 0 || netCancelled || !takeAnswer(json.bytes, json.used, text, q, r, v)) {
+      if (!netCancelled) r.error = "AI reply could not be read";
+      return;
+    }
   }
   if (r.ignore || netCancelled) return;
   r.command = bmo::voiceCommand(r.transcript.c_str());
@@ -331,13 +422,13 @@ static void runTurn(const NetRequest& q, NetResult& r) {
     if (!r.jpeg) Serial.println("CAMERA: " + r.error);
     r.error = "";
   }
-  if (!path.length()) {  // text-only answer: the gateway puts the reason in "warnings"
-    r.error = "the gateway sent no voice" + (warning.length() ? " (" + warning + ")" : String(""));
-  } else if (!bmo::safeAudioPath(path.c_str())) {
+  if (!v.path.length()) {  // text-only answer: the gateway puts the reason in "warnings"
+    r.error = noVoiceWhy(v.warning);
+  } else if (!bmo::safeAudioPath(v.path.c_str())) {
     r.error = "Voice path refused";
   } else {
     sendEarly(r);  // the text and face now; the voice follows
-    fetchAudio(path, rate, r);
+    fetchAudio(v.path, v.rate, r);
   }
 }
 

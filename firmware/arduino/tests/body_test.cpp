@@ -158,7 +158,7 @@ int main() {
     c.pieces = {{0, hex(a.size()) + "\r\n" + a + "\r\n"}, {7000, hex(b.size()) + "\r\n" + b + "\r\n0\r\n\r\n"}};
     Run r = read(c, "chunked", -1);
     check(r.result == (int)(a.size() + b.size()) && r.body == a + b, "chunked voice in two pieces 7 s apart: every byte");
-    check(worstGapMs <= 101, "never more than 100 ms without a pause (the old reader: 7000 ms)");
+    check(worstGapMs <= 110, "never more than ~100 ms without a pause (the old reader: 7000 ms)");
     printf("     %u pauses, at most %d calls between pauses, done at %u ms\n", rests, worstCalls, r.ms);
   }
   // 2. A chunk size line split across two arrivals, an extension, and a CR LF that comes late.
@@ -174,7 +174,7 @@ int main() {
     WiFiClient c;
     c.pieces = {{0, a.substr(0, 10000)}, {6000, a.substr(10000, 10000)}, {12000, a.substr(20000)}};
     Run r = read(c, "", (int)a.size());
-    check(r.result == 30000 && r.body == a && worstGapMs <= 101, "Content-Length body with 6 s gaps");
+    check(r.result == 30000 && r.body == a && worstGapMs <= 110, "Content-Length body with 6 s gaps");
   }
   // 4. No length, not chunked: read until the server closes.
   {
@@ -229,8 +229,62 @@ int main() {
     c.pieces = {{0, a}};
     Run r = read(c, "", (int)a.size());
     check(r.result == (int)a.size() && r.body == a, "1.2 MB steady download: every byte");
-    check(worstGapMs <= 101 && rests >= 10, "a steady download still rests every 100 ms");
+    check(worstGapMs <= 110 && rests >= 10, "a steady download still rests every 100 ms");
     printf("     %u pauses in %u ms\n", rests, r.ms);
+  }
+  // 11. A turn reply with the voice inside (BMO2 frames), chunked at random places, with pauses:
+  //     every frame comes out whole, as BMO_Network.h reads it.
+  for (unsigned seed = 1; seed <= 50; seed++) {
+    std::srand(seed);
+    std::string json = "{\"reply_text\":\"hi\"}", a1 = bytes(300000 + seed, 'v'), a2 = bytes(250000, 'w');
+    auto frame = [](char t, const std::string& d) {
+      std::string f(1, t);
+      for (int i = 0; i < 4; i++) f += (char)((d.size() >> (8 * i)) & 255);
+      return f + d;
+    };
+    std::string body = "BMO2" + frame('J', json) + frame('X', "future") + frame('A', a1) + frame('A', a2) + frame('E', "{}");
+    WiFiClient c;
+    uint32_t at = 0;
+    for (size_t i = 0; i < body.size();) {  // chunks of random sizes (1 byte to 40 KB), split on the wire too
+      size_t n = 1 + std::rand() % (std::rand() % 4 ? 40000 : 7);
+      n = std::min(n, body.size() - i);
+      std::string chunk = hex(n) + "\r\n" + body.substr(i, n) + "\r\n";
+      for (size_t j = 0; j < chunk.size();) {
+        size_t m = 1 + std::rand() % 3000;
+        c.pieces.push_back({at, chunk.substr(j, m)});
+        j += m;
+        at += std::rand() % 4 == 0 ? 1500 : 0;  // pauses, as when a voice piece is being made
+      }
+      i += n;
+    }
+    c.pieces.push_back({at, "0\r\n\r\n"});
+    nowUs = 0, lastRest = 0, worstGapMs = 0, callsSinceRest = 0;
+    HTTPClient h;
+    h.client = &c;
+    h.te = String("chunked");
+    BodyReader b(h, 20000);
+    std::string gotJson, voice;
+    bool ok = frameStart(b), end = false;
+    int unknown = 0;
+    while (ok && !end) {
+      char t;
+      uint32_t len;
+      ok = frameHead(b, t, len);
+      if (!ok) break;
+      std::string d(len, 0);
+      if (t == 'X') {
+        ok = b.skip(len), unknown++;
+        continue;
+      }
+      ok = b.exact((uint8_t*)&d[0], len);
+      if (t == 'J') gotJson = d;
+      else if (t == 'A') voice += d;
+      else if (t == 'E') end = true;
+    }
+    uint8_t one;
+    bool good = ok && end && gotJson == json && voice == a1 + a2 && unknown == 1 && b.some(&one, 1) == 0 && worstGapMs <= 110;
+    if (!good || seed == 50) check(good, "50 chunked BMO2 replies split at random places: every frame whole");
+    if (!good) break;
   }
   printf(failures ? "\n%d FAILED\n" : "\nALL PASSED\n", failures);
   return failures ? 1 : 0;

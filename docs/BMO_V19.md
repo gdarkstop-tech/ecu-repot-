@@ -8,12 +8,58 @@ baseline, so `git diff` shows every change).
 
 | Check | Result |
 |---|---|
-| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V21.1: 1,606,091 B flash (51 %), 71,104 B RAM |
-| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V21.0: 443,021 B (unchanged in V21.1) |
-| Host unit tests: `tests/body_test.cpp` (reading reply bodies with a fake server: chunked pieces 7 s apart, never 100 ms without a pause; it reports the old core reader as a busy-wait), `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (104 checks: words that set the face, voice commands, ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (10 games x 12 x 1,500 frames) | ✅ all pass |
+| Compiles: Arduino ESP32 core **4.0.0**, ESP32S3 Dev Module, 16 MB, OPI PSRAM, partition "16M Flash (3MB APP/9.9MB FATFS)", LovyanGFX 1.3.1, NimBLE-Arduino 2.6.0, ArduinoJson 7.4.3, Adafruit_VL53L0X 1.2.5, U8g2 2.36.19 (arduino-cli 1.3.1, all warnings on: none from BMO code) | ✅ V21.2: 1,613,503 B flash (51 %), 71,152 B RAM |
+| Camera sketch compiles for "AI Thinker ESP32-CAM" (core 4.0.0) | ✅ V21.0: 443,021 B (unchanged in V21.1 and V21.2) |
+| Host unit tests: `tests/body_test.cpp` (reading reply bodies with a fake server: chunked pieces 7 s apart, never ~100 ms without a pause; 50 one-connection replies split at random places; it reports the old core reader as a busy-wait), `tests/game_draw_test.cpp cost` (what each game sends to the 1 MHz screen), `tests/handsfree_test.cpp` (hands-free listening with a fake microphone: quiet room, a click, speech, sounds), `tests/logic_test.cpp` (104 checks: words that set the face, voice commands, ctx rules, audio format, audio path, photo phrases, distance verdicts, drive mixing + obstacle rule, Xbox report, end-of-speech detector, line wrapping), XO Hard exhaustive, Connect Four, game drawing (10 games x 12 x 1,500 frames) | ✅ all pass |
 | The gateway accepts V19's voice request (`audio/L16;rate=16000;channels=1` + `X-Robot-Lang`), checked live with a 2.4 s Arabic recording | ✅ HTTP 200, Arabic transcript and reply |
 | The gateway's Arabic voice (`/v1/diag/speech`, and a real turn's audio: HTTP 200, `audio/L16;rate=24000`) | ✅ works today (voice "lulwa") |
 | Runs on the robot (screen, buttons, audio, Wi-Fi, BLE, games, camera, motors) | Partly, as reported from the robot: Wi-Fi + `HEALTH`, English answers spoken, the controller, 4 in a Row and Ping Pong work; the camera takes whole photos and BMO reaches it. Still to test: Arabic voice, photo download (V19.8), hands-free listening (V20.0), XO, driving |
+
+## V21.2: one connection per answer, faster Arabic voice, lighter games, SCREENSPEED
+
+**"Voice failed: network connection refused" (English and Arabic).** BMO opened a second TLS
+connection for each answer's voice, right after the one for the question. On the ESP32 a TLS
+connection needs about 40 KB of internal memory in one piece, and the second one could not get it.
+Now there is one connection per answer:
+
+- **Gateway 0.9.0 (live):** a robot that sends `X-Robot-Audio: inline` gets the answer and its
+  voice in the same reply (`docs/PROTOCOL.md`, "One connection per turn"). The text comes first, so
+  BMO shows it at once, then the voice follows on the same connection. The voice pieces are now made
+  in parallel. Measured live: Arabic text after 1.6 s, the whole voice by 4.2-5.2 s (before: text
+  after ~2 s, then a second request taking 4-5 s for the voice). Older firmware also gets its voice
+  faster (Arabic 2.8 s instead of 4-5 s).
+- **Firmware:** asks for that reply, shows the text as soon as it arrives, reads the voice from the
+  same connection, and falls back to the old two requests with an older gateway. A real reply
+  captured from the live gateway is read correctly by the same code on a PC (17 s of Arabic voice).
+
+**Games stuck on the screen.** The screen runs at 1 MHz on these wires, so every drawing costs:
+~0.21 ms to open a drawing window, 24 us per pixel. `tests/game_draw_test.cpp cost` now measures what
+each game sends per frame. Then:
+
+| Game | Before (avg / worst 5 %) | V21.2 | What changed |
+|---|---|---|---|
+| Ping Pong | 81 / 77 ms | 16 / 22 ms | paddles: only the strip they moved by; a square ball |
+| Breakout | 41 / 57 ms | 12 / 10 ms | the old ball is erased only where it was; plain paddle |
+| Snake | 116 / 138 ms | 39 / 61 ms | square cells; empty squares are not painted at the start (-3 s) |
+| Reversi | 151 / 573 ms | 20 / 79 ms | the cursor redraws only its ring; a flip redraws only the disc |
+| Puzzle 15 | 347 / 352 ms | 61 / 68 ms | framed tiles instead of filled ones |
+| Math Quiz | 411 / 841 ms | 136 / 308 ms | answers show by the colour of the frame and number, no refill |
+| XO | 138 / 621 ms | 51 / 224 ms | a move draws only its letter; smaller message box |
+| Chess | 94 / 202 ms | 34 / 154 ms | cursor ring and move dots only; board not under the background fill (-1.8 s at the start) |
+
+Also everywhere: a text that changes ("Moves 12" -> "Moves 13") redraws only its changed letters
+(`TextSlot.h`), the message box ("You win!") is as small as its text, cursor frames are 2 pixels.
+Every game is still checked pixel by pixel against a full redraw (10 games x 12 x 1,500 frames).
+
+Opening a game still takes ~4-5 s: the whole background is painted at 1 MHz. **`SCREENSPEED 2`**
+(Serial) tries the screen at 2 MHz until the next restart (everything draws twice as fast); if the
+picture stays right through a few games, `SCREENSPEED 2 SAVE` keeps it. Wrong colours, stripes or a
+sideways picture: `SCREENSPEED 1 SAVE` goes back. 1 MHz stays the default because it is the speed
+proven on this robot's wires.
+
+Not tested on the robot yet. Test: ask three questions in English and three in Arabic; there should
+be no "Voice failed", and Serial should say `AI voice: ... on the same connection`. Play Pong,
+Snake and Puzzle 15. Then try `SCREENSPEED 2`.
 
 ## V21.1: no more restarts while talking, R3 restarts the screen, crash report
 
@@ -451,7 +497,7 @@ values when quiet and when talking.
 `VOICE FAHAD|SULTAN|LULWA|DEFAULT` · `VOLUME <0-100>` · `SPEECHTEST AR|EN` · `TONE MIC PLAY` ·
 `STOP` · `HOME FACE FACES GAMES SETTINGS CAMERA` ·
 `GAME 1..10 [EASY|HARD]` (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) · `UP DOWN LEFT RIGHT A B X Y PAUSE` ·
-`PAIR PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SCREEN AUTORESET <s>`
+`PAIR PADSTATUS` · `DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100>` · `PHOTO` · `SCREEN AUTORESET <s>` · `SCREENSPEED 1|2|4 [SAVE]`
 
 ## Files
 
@@ -461,11 +507,12 @@ values when quiet and when talking.
 | `BmoLogic.h` | pure logic, unit-tested on a PC (`tests/logic_test.cpp`) |
 | `Settings.h` | saved settings |
 | `Display.h` | ILI9488 driver with the proven timing and repair measures, text helpers |
+| `TextSlot.h` | text that redraws only its changed letters (also used by the game test) |
 | `Range.h` | VL53L0X |
 | `Audio.h` | speaker (any rate), microphone, end of speech |
 | `Buttons.h` | button task |
 | `BMO_Network.h` | Wi-Fi, gateway, camera, diagnostics (background task) |
-| `HttpBody.h` | reading reply bodies without busy-waiting (`tests/body_test.cpp`) |
+| `HttpBody.h` | reading reply bodies and one-connection turn replies without busy-waiting (`tests/body_test.cpp`) |
 | `Controller.h` | Xbox controllers (Bluetooth task), motors and driving rules |
 | `Games.h`, `GamesBoard.h`, `GamesArcade.h`, `BoardLogic.h` | the 10 games |
 | `Gallery.h` | photos saved on BMO's flash |

@@ -57,6 +57,13 @@ class LGFX : public lgfx::LGFX_Device {
     _panel.config(c);
     setPanel(&_panel);
   }
+  // The screen clock, changed between drawings: the bus works out its divider again on the next
+  // drawing. 1 MHz is the proven speed on this robot's wires; SCREENSPEED tries 2 or 4.
+  void setSpeed(uint32_t hz) {
+    auto b = _bus.config();
+    b.freq_write = b.freq_read = hz;
+    _bus.config(b);
+  }
 };
 
 static LGFX tft;
@@ -81,27 +88,25 @@ static void label(int x, int y, const String& text, int size = 2, uint16_t color
   G->print(text);
 }
 
-// Text that is replaced cheaply: the old letters are redrawn in the background colour.
-struct TextSlot {
-  int16_t x = 0, y = 0;
-  uint8_t size = 2;
-  String shown;
-  uint16_t color = 0;
-  void place(int px, int py, int psize) { x = px; y = py; size = psize; }
-  void erase(uint16_t bg) { if (shown.length()) label(x, y, shown, size, bg); shown = ""; }
-  void redraw() { if (shown.length()) label(x, y, shown, size, color); }
-  void set(const String& text, uint16_t c, uint16_t bg) {
-    if (text == shown && c == color) return;
-    erase(bg);
-    shown = text;
-    color = c;
-    redraw();
-  }
-};
+#include "TextSlot.h"  // text that is replaced cheaply (also used by tests/game_draw_test.cpp)
 
 static void fillRows(uint16_t color) {  // one row per window: a garbled byte spoils one row
   tft.startWrite();
   for (int y = 0; y < 320; y++) tft.fillRect(0, y, 480, 1, color);
+  tft.endWrite();
+}
+
+// The same, except a box the caller then paints whole (a game board): ~1.8 s less at 1 MHz.
+static void fillRowsAround(uint16_t color, int bx, int by, int bw, int bh) {
+  tft.startWrite();
+  for (int y = 0; y < 320; y++) {
+    if (y < by || y >= by + bh) {
+      tft.fillRect(0, y, 480, 1, color);
+      continue;
+    }
+    if (bx > 0) tft.fillRect(0, y, bx, 1, color);
+    if (bx + bw < 480) tft.fillRect(bx + bw, y, 480 - bx - bw, 1, color);
+  }
   tft.endWrite();
 }
 
@@ -130,7 +135,9 @@ static void reassertPanel() {
 // Start-up (also SCREEN and AUTORESET): RESET, the timed lists, the screen painted baseColor.
 static bool startScreen(uint16_t baseColor) {
   tft.setBaseColor(baseColor);
+  tft.setSpeed(1000000);  // start-up commands at the proven speed
   bool ok = tft.init();
+  tft.setSpeed(cfg.screenMHz * 1000000u);
   tft.setRotation(ROTATION);
   tft.setTextWrap(false);
   if (!canvasReady) {

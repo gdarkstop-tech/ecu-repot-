@@ -33,21 +33,26 @@ static int ballX, ballY, ballDX, ballDY, paddle[2];
 
 static uint16_t c565(int r, int g, int b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
 
+// A square's drawing record: CELL_BLANK = plain background (the screen was just filled), so an
+// empty square needs nothing; CELL_REDRAW = unknown (half under the message box): draw it whole.
+static const int16_t CELL_BLANK = -1000, CELL_REDRAW = -999;
 struct GameView {  // what is on the screen now
-  int16_t cache[400];  // per square: the code of what is drawn (-999 = unknown)
+  int16_t cache[400];  // per square: the code of what is drawn, or CELL_BLANK / CELL_REDRAW
   String header;
   TextSlot stat, text[6];
   int ballX = -100, ballY = -100, paddle[2] = {-100, -100}, cursorFrame = -1;
-  bool overlay = false;
+  int boxX = 0, boxW = 0;  // the message box ("You win!", "Paused"): just as wide as its text
+  String boxText;
 };
+static const int BOX_Y = 144, BOX_H = 34;
 static GameView view;
 
 static void finishGame(int w) {  // 1 you, 2 BMO (or "game over"), 3 draw
   if (!winner) winner = w;
   gameDirty = true;
 }
-static void boxFrame(int x, int y, int w, int h, uint16_t color) {  // a 3-pixel frame around a box
-  for (int k = 1; k <= 3; k++) G->drawRect(x - k, y - k, w + 2 * k, h + 2 * k, color);
+static void boxFrame(int x, int y, int w, int h, uint16_t color) {  // a 2-pixel frame around a box
+  for (int k = 1; k <= 2; k++) G->drawRect(x - k, y - k, w + 2 * k, h + 2 * k, color);
 }
 static void slotAt(TextSlot& t, int x, int y, int size, const String& s, uint16_t c, uint16_t bg) {  // text that may move
   if (t.x != x || t.y != y || t.size != size) {
@@ -57,6 +62,32 @@ static void slotAt(TextSlot& t, int x, int y, int size, const String& s, uint16_
   t.set(s, c, bg);
 }
 static bool boxesMeet(int x, int y, int w, int h, int x2, int y2, int w2, int h2) { return x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h; }
+
+// Erase a square ball: the background, and the parts of the given boxes it covered.
+static void ballGone(int bx, int by, int r, const int (*boxes)[5], int n) {
+  G->fillRect(bx - r, by - r, 2 * r + 1, 2 * r + 1, BG);
+  for (int k = 0; k < n; k++) {
+    const int* b = boxes[k];  // x, y, w, h, colour
+    int x0 = max(bx - r, b[0]), y0 = max(by - r, b[1]), x1 = min(bx + r + 1, b[0] + b[2]), y1 = min(by + r + 1, b[1] + b[3]);
+    if (x0 < x1 && y0 < y1) G->fillRect(x0, y0, x1 - x0, y1 - y0, (uint16_t)b[4]);
+  }
+}
+
+// A bar that moved: only the strip it left (background) and the strip it entered (colour).
+// pos is the bar's first pixel along its moving axis; vertical = it moves up and down.
+static void barMoved(int was, int now, int fixed, int len, int thick, bool vertical, uint16_t color) {
+  auto box = [&](int from, int n, uint16_t c) { vertical ? G->fillRect(fixed, from, thick, n, c) : G->fillRect(from, fixed, n, thick, c); };
+  if (was < -50 || abs(now - was) >= len) {
+    if (was >= -50) box(was, len, BG);
+    box(now, len, color);
+  } else if (now > was) {
+    box(was, now - was, BG);
+    box(was + len, now - was, color);
+  } else if (now < was) {
+    box(now + len, was - now, BG);
+    box(now, was - now, color);
+  }
+}
 
 #include "GamesBoard.h"
 #include "GamesArcade.h"
@@ -134,14 +165,19 @@ static void pongTick(const PadState& p, uint16_t pressed) {  // Ping Pong: left 
 
 static void xoFrame(int i, uint16_t color) { boxFrame(126 + i % 3 * 76, 57 + i / 3 * 76, 70, 70, color); }  // XO cursor
 
+static void xoMark(int i, int mark, uint16_t c) { label(126 + i % 3 * 76 + 21, 57 + i / 3 * 76 + 15, mark == 1 ? "X" : "O", 4, c); }
+
 static void drawClassic(int16_t* cache) {
   if (game == G_XO) {
     for (int i = 0; i < 9; i++) {
       if (cache[i] == board[i]) continue;
+      if (cache[i] < 0) {  // the whole square
+        G->fillRoundRect(126 + i % 3 * 76, 57 + i / 3 * 76, 70, 70, 8, SOFT);
+      } else if (cache[i]) {
+        xoMark(i, cache[i], SOFT);  // only the letter goes
+      }
+      if (board[i]) xoMark(i, board[i], board[i] == 1 ? YELLOW : MINT);
       cache[i] = board[i];
-      int x = 126 + i % 3 * 76, y = 57 + i / 3 * 76;
-      G->fillRoundRect(x, y, 70, 70, 8, SOFT);
-      if (board[i]) label(x + 21, y + 15, board[i] == 1 ? "X" : "O", 4, board[i] == 1 ? YELLOW : MINT);
     }
     if (view.cursorFrame != cursor) {
       if (view.cursorFrame >= 0) xoFrame(view.cursorFrame, BG);
@@ -152,21 +188,21 @@ static void drawClassic(int16_t* cache) {
     for (int i = 0; i < 42; i++) {
       int code = board[i] + (i % 7 == cursor && i < 7 ? 8 : 0);
       if (cache[i] == code) continue;
+      bool disc = cache[i] < 0 || (cache[i] & 7) != board[i];  // else only the column marker changed
       cache[i] = code;
       int x = 100 + i % 7 * 40, y = 62 + i / 7 * 40;
-      G->fillCircle(x + 20, y + 19, 17, board[i] == 1 ? YELLOW : board[i] == 2 ? RED : SOFT);
+      if (disc) G->fillCircle(x + 20, y + 19, 17, board[i] == 1 ? YELLOW : board[i] == 2 ? RED : SOFT);
       if (i < 7) G->drawRect(x, y - 6, 40, 40, i % 7 == cursor ? WHITE : BG);
     }
   }
-  if (game == G_PONG) {
-    if (view.ballX >= 0) G->fillCircle(view.ballX, view.ballY, 6, BG);
+  if (game == G_PONG) {  // a square ball, and only the strips the paddles moved by
     for (int i = 0; i < 2; i++) {
-      int x = i ? 455 : 14;
-      if (view.paddle[i] >= 0) G->fillRect(x, view.paddle[i] - 31, 11, 62, BG);
-      G->fillRect(x, paddle[i] - 31, 11, 62, MINT);
+      barMoved(view.paddle[i] - 31, paddle[i] - 31, i ? 455 : 14, 62, 11, true, MINT);
       view.paddle[i] = paddle[i];
     }
-    G->fillCircle(ballX, ballY, 6, YELLOW);
+    const int boxes[2][5] = {{14, paddle[0] - 31, 11, 62, MINT}, {455, paddle[1] - 31, 11, 62, MINT}};
+    if (view.ballX >= 0) ballGone(view.ballX, view.ballY, 6, boxes, 2);
+    G->fillRect(ballX - 6, ballY - 6, 13, 13, YELLOW);
     view.ballX = ballX;
     view.ballY = ballY;
   }
@@ -293,21 +329,26 @@ static void drawGame() {  // through G: the screen, or the off-screen copy for t
   if (!screenReady || game < 0 || !gameDirty) return;
   gameDirty = false;
   if (gameFull) {
-    if (G == &tft) fillRows(BG);
-    else G->fillScreen(BG);
+    if (G != &tft) G->fillScreen(BG);
+    else if (game == G_CHESS || game == G_REVERSI) fillRowsAround(BG, BOARD_X, BOARD_Y, 8 * BOARD_S, 8 * BOARD_S);  // the squares paint the board whole
+    else fillRows(BG);
     gameFull = false;
     view = GameView{};
-    for (int16_t& c : view.cache) c = -999;
+    for (int16_t& c : view.cache) c = CELL_BLANK;
     view.stat.place(8, 26, 2);
   }
-  bool overlay = winner || paused;
-  if (view.overlay && !overlay) {  // the message box goes: clear it and redraw what was under it
-    G->fillRect(48, 137, 384, 48, BG);
+  // The message box is as small as its text (a box across the screen cost ~0.45 s to show and
+  // again to clear on the 1 MHz screen). When it goes or changes, what was under it is redrawn.
+  String box = winner || paused ? overlayText() : String("");
+  if (view.boxW && box != view.boxText) {
+    G->fillRect(view.boxX, BOX_Y, view.boxW, BOX_H, BG);
     int x, y, w, h;
     for (int i = 0; cellBox(i, x, y, w, h); i++)
-      if (boxesMeet(x - 3, y - 3, w + 6, h + 6, 48, 137, 384, 48)) view.cache[i] = -999;
+      if (boxesMeet(x - 3, y - 3, w + 6, h + 6, view.boxX, BOX_Y, view.boxW, BOX_H)) view.cache[i] = CELL_REDRAW;
     if (game == G_XO && view.cursorFrame >= 0) xoFrame(view.cursorFrame, YELLOW);
     arcadeUnderBox();
+    view.boxW = 0;
+    view.boxText = "";
   }
   String stat = gameStat();
   if (stat != view.header) {
@@ -326,11 +367,13 @@ static void drawGame() {  // through G: the screen, or the off-screen copy for t
   if (game == G_MEMORY) drawMemory(view.cache);
   if (game == G_PUZZLE) drawPuzzle(view.cache);
   if (game == G_MATH) drawMath(view.cache);
-  if (overlay) {
-    G->fillRect(48, 137, 384, 48, INK);
-    label(60, 150, overlayText(), 2, YELLOW);
+  if (box.length()) {  // drawn on top again whenever the game draws (something may lie under it)
+    view.boxW = (int)box.length() * 12 + 24;
+    view.boxX = 240 - view.boxW / 2;
+    view.boxText = box;
+    G->fillRect(view.boxX, BOX_Y, view.boxW, BOX_H, INK);
+    label(view.boxX + 12, BOX_Y + 10, box, 2, YELLOW);
   }
-  view.overlay = overlay;
 }
 
 // The whole game drawn into the off-screen canvas (screen repair); the screen's record is kept.

@@ -69,22 +69,24 @@ static void snakeTick(uint16_t pressed) {
   gameDirty = true;
 }
 static String snakeStat() { return "Apples " + String(scoreA) + (snakeGo ? "" : "  turn to start"); }
+// Every square's drawing stays inside its 1-pixel margin, so a change is one small fill (the
+// screen is slow: a step of the snake must cost well under its 150 ms).
 static void drawSnake(int16_t* cache) {
   for (int i = 0; i < SNAKE_W * SNAKE_H; i++) {
     int code = snakeGrid[i];
     if (cache[i] == code) continue;
+    bool blank = cache[i] == CELL_BLANK;  // the square is plain background already
     cache[i] = code;
-    int x = SNAKE_X + i % SNAKE_W * SNAKE_S, y = SNAKE_Y + i / SNAKE_W * SNAKE_S;
-    G->fillRect(x, y, SNAKE_S, SNAKE_S, BG);
-    if (code == 1) G->fillRoundRect(x + 1, y + 1, SNAKE_S - 2, SNAKE_S - 2, 5, MINT);
-    if (code == 2) {
-      G->fillRoundRect(x, y, SNAKE_S, SNAKE_S, 6, YELLOW);
-      G->fillCircle(x + 6, y + 7, 2, INK);
-      G->fillCircle(x + 12, y + 7, 2, INK);
+    if (blank && !code) continue;
+    int x = SNAKE_X + i % SNAKE_W * SNAKE_S + 1, y = SNAKE_Y + i / SNAKE_W * SNAKE_S + 1, s = SNAKE_S - 2;
+    G->fillRect(x, y, s, s, code == 1 ? MINT : code == 2 ? YELLOW : BG);
+    if (code == 2) {  // the head's eyes
+      G->fillRect(x + 3, y + 4, 3, 3, INK);
+      G->fillRect(x + 10, y + 4, 3, 3, INK);
     }
-    if (code == 3) {
-      G->fillCircle(x + 9, y + 10, 7, RED);
-      G->fillRect(x + 9, y + 1, 2, 4, MINT);
+    if (code == 3) {  // an apple
+      G->fillCircle(x + 8, y + 9, 6, RED);
+      G->fillRect(x + 8, y, 2, 3, MINT);
     }
   }
 }
@@ -146,27 +148,34 @@ static void breakoutTick(const PadState& p, uint16_t pressed) {
   gameDirty = true;
 }
 static String breakoutStat() { return "Score " + String(scoreA) + "  Balls " + String(lives) + (pongServe ? "" : "  A: serve"); }
-static void drawBreakout(int16_t* cache) {
+static uint16_t brickColor(int b) {
   static const uint8_t rgb[6][3] = {{0, 0, 0}, {239, 94, 107}, {255, 160, 80}, {255, 205, 81}, {110, 215, 167}, {105, 170, 246}};
-  if (view.ballX >= 0) {  // the old ball goes; bricks and paddle it touched are drawn again
-    G->fillCircle(view.ballX, view.ballY, 5, BG);
-    for (int i = 0; i < 40; i++)
-      if (boxesMeet(view.ballX - 6, view.ballY - 6, 13, 13, 8 + i % 8 * 58, 52 + i / 8 * 18, 56, 14)) cache[i] = -999;
-    if (boxesMeet(view.ballX - 6, view.ballY - 6, 13, 13, view.paddle[0] - 36, 296, 72, 8)) view.paddle[1] = -1;
-  }
+  return b ? c565(rgb[b][0], rgb[b][1], rgb[b][2]) : BG;
+}
+static void drawBreakout(int16_t* cache) {
   for (int i = 0; i < 40; i++) {
     if (cache[i] == bricks[i]) continue;
+    bool blank = cache[i] == CELL_BLANK;
     cache[i] = bricks[i];
-    int x = 8 + i % 8 * 58, y = 52 + i / 8 * 18;
-    G->fillRect(x, y, 56, 14, bricks[i] ? c565(rgb[bricks[i]][0], rgb[bricks[i]][1], rgb[bricks[i]][2]) : BG);
+    if (!(blank && !bricks[i])) G->fillRect(8 + i % 8 * 58, 52 + i / 8 * 18, 56, 14, brickColor(bricks[i]));
   }
-  if (view.paddle[0] != paddleX || view.paddle[1] < 0) {
-    if (view.paddle[0] >= 0) G->fillRect(view.paddle[0] - 36, 296, 72, 8, BG);
-    G->fillRoundRect(paddleX - 36, 296, 72, 8, 4, MINT);
-    view.paddle[0] = paddleX;
-    view.paddle[1] = 1;
+  barMoved(view.paddle[0] - 36, paddleX - 36, 296, 72, 8, false, MINT);
+  view.paddle[0] = paddleX;
+  view.paddle[1] = 1;
+  if (view.ballX >= 0) {  // the old ball goes: background, and the bricks and paddle it covered
+    int boxes[41][5], n = 0;
+    for (int i = 0; i < 40; i++) {
+      int x = 8 + i % 8 * 58, y = 52 + i / 8 * 18;
+      if (bricks[i] && boxesMeet(view.ballX - 5, view.ballY - 5, 11, 11, x, y, 56, 14)) {
+        int b[5] = {x, y, 56, 14, brickColor(bricks[i])};
+        memcpy(boxes[n++], b, sizeof(b));
+      }
+    }
+    int p[5] = {paddleX - 36, 296, 72, 8, MINT};
+    memcpy(boxes[n++], p, sizeof(p));
+    ballGone(view.ballX, view.ballY, 5, boxes, n);
   }
-  G->fillCircle(ballX, ballY, 5, YELLOW);
+  G->fillRect(ballX - 5, ballY - 5, 11, 11, YELLOW);
   view.ballX = ballX;
   view.ballY = ballY;
 }
@@ -281,16 +290,21 @@ static void puzzleSlide(int dx, int dy) {
   gameDirty = true;
 }
 static String puzzleStat() { return "Moves " + String(scoreB); }
+// A tile is a frame with its number (a filled tile cost the 1 MHz screen ~0.1 s per slide).
+static void puzzleTile(int i, int t, bool erase) {
+  int x = 112 + i % 4 * 66, y = 50 + i / 4 * 66;
+  bool home = t == i + 1;
+  uint16_t frame = erase ? BG : home ? MINT : SOFT, ink = erase ? BG : home ? MINT : WHITE;
+  for (int k = 0; k < 3; k++) G->drawRect(x + 2 + k, y + 2 + k, 58 - 2 * k, 58 - 2 * k, frame);
+  label(x + (t < 10 ? 22 : 13), y + 20, String(t), 3, ink);
+}
 static void drawPuzzle(int16_t* cache) {
   for (int i = 0; i < 16; i++) {
     if (cache[i] == pz[i]) continue;
+    if (cache[i] > 0) puzzleTile(i, cache[i], true);  // the old tile goes
+    if (cache[i] == CELL_REDRAW) G->fillRect(112 + i % 4 * 66, 50 + i / 4 * 66, 62, 62, BG);
     cache[i] = pz[i];
-    int x = 112 + i % 4 * 66, y = 50 + i / 4 * 66;
-    G->fillRect(x, y, 62, 62, BG);
-    if (!pz[i]) continue;
-    bool home = pz[i] == i + 1;
-    G->fillRoundRect(x, y, 62, 62, 8, home ? c565(46, 110, 92) : SOFT);
-    label(x + (pz[i] < 10 ? 22 : 13), y + 20, String((int)pz[i]), 3, home ? MINT : WHITE);
+    if (pz[i]) puzzleTile(i, pz[i], false);
   }
 }
 
@@ -349,22 +363,28 @@ static void mathTick() {
 static String mathStat() { return "Question " + String(mathQ) + "/10   Score " + String(scoreA); }
 static void drawMath(int16_t* cache) {
   slotAt(view.text[4], 240 - (int)mathText.length() * 12, 72, 4, mathText, WHITE, BG);
+  // The tiles are filled once (190 x 56: ~0.25 s each on the 1 MHz screen); after an answer the
+  // right number turns mint and a wrong pick red, in their frames too.
   for (int k = 0; k < 4; k++) {
     int x = 40 + k % 2 * 210, y = 146 + k / 2 * 72;
     int state = mathPick < 0 ? 0 : mathOptions[k] == mathAnswer ? 1 : k == mathPick ? 2 : 0;
-    uint16_t bg = state == 1 ? c565(46, 110, 92) : state == 2 ? RED : SOFT;
-    if (cache[k] != state) {
-      cache[k] = state;
-      G->fillRoundRect(x, y, 190, 56, 10, bg);
+    uint16_t ink = state == 1 ? MINT : state == 2 ? RED : WHITE;
+    if (cache[k] < 0) {
+      G->fillRoundRect(x, y, 190, 56, 10, SOFT);
       view.text[k].shown = "";
     }
+    if (cache[k] != state) {
+      cache[k] = state;
+      boxFrame(x, y, 190, 56, state == 1 ? MINT : state == 2 ? RED : k == cursor ? YELLOW : BG);
+    }
     String v = String(mathOptions[k]);
-    slotAt(view.text[k], x + 95 - (int)v.length() * 9, y + 16, 3, v, WHITE, bg);
+    slotAt(view.text[k], x + 95 - (int)v.length() * 9, y + 16, 3, v, ink, SOFT);
   }
   if (view.cursorFrame != cursor) {
-    if (view.cursorFrame >= 0) boxFrame(40 + view.cursorFrame % 2 * 210, 146 + view.cursorFrame / 2 * 72, 190, 56, BG);
+    int old = view.cursorFrame;
+    if (old >= 0 && cache[old] == 0) boxFrame(40 + old % 2 * 210, 146 + old / 2 * 72, 190, 56, BG);
     view.cursorFrame = cursor;
-    boxFrame(40 + cursor % 2 * 210, 146 + cursor / 2 * 72, 190, 56, YELLOW);
+    if (cache[cursor] == 0) boxFrame(40 + cursor % 2 * 210, 146 + cursor / 2 * 72, 190, 56, YELLOW);
   }
   String note = mathPick < 0 ? "" : mathOptions[mathPick] == mathAnswer ? "Correct!" : "It is " + String(mathAnswer);
   slotAt(view.text[5], 40, 296, 2, note, mathPick >= 0 && mathOptions[mathPick] == mathAnswer ? MINT : YELLOW, BG);
@@ -372,7 +392,6 @@ static void drawMath(int16_t* cache) {
 
 // After the message box goes: what the arcade games draw outside their squares.
 static void arcadeUnderBox() {
-  if (game == G_BREAKOUT) view.paddle[1] = -1;
   if (game == G_MATH || game == G_MEMORY) {  // (the answer tiles under the box redraw their text themselves)
     if (view.cursorFrame >= 0 && game == G_MATH) boxFrame(40 + view.cursorFrame % 2 * 210, 146 + view.cursorFrame / 2 * 72, 190, 56, YELLOW);
     if (view.cursorFrame >= 0 && game == G_MEMORY) boxFrame(MEM_X + view.cursorFrame % 4 * 78, 52 + view.cursorFrame / 4 * 64, 70, 56, YELLOW);

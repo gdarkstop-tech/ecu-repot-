@@ -742,6 +742,7 @@ static void printStatus() {
                 screenReady, micReady, audioReady, rangeReady, pwmReady, motorTaskReady, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
   Serial.printf("muted=%d listening=%d net=%d wifi=%d ip=%s page=%d game=%d driveArmed=%d\n", muted, micActive, (bool)netBusy,
                 WiFi.status() == WL_CONNECTED, WiFi.localIP().toString().c_str(), page, game, driveArmed);
+  Serial.printf("screen %d MHz | ", cfg.screenMHz);
   Serial.printf("lang=%s arabicVoice=%s volume=%d%% speed=%d%% autoreset=%ds | last restart: %s %s(%u unexpected) | up %lus\n",
                 langName(cfg.lang), arVoiceName(cfg.arVoice), cfg.volume, cfg.driveSpeed, cfg.autoReset, restartWhy,
                 crashWhere.length() ? (crashWhere + " ").c_str() : "", (unsigned)restartCount, (unsigned long)(millis() / 1000));
@@ -757,7 +758,7 @@ static void printHelp() {
       "VOLUME <0-100> SPEECHTEST AR|EN TONE MIC PLAY | STOP | HOME FACE FACES GAMES SETTINGS CAMERA\n"
       "GAME 1..10 (XO, 4 in a Row, Ping Pong, Chess, Reversi, Snake, Breakout, Memory, Puzzle 15, Math Quiz) [EASY|HARD]\n"
       "UP DOWN LEFT RIGHT A B X Y PAUSE | PAIR PADSTATUS\n"
-      "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SCREEN AUTORESET <s>\n"
+      "DRIVE ARM DISARM DIST FLIPA FLIPB WHEELS SPEED <20-100> | PHOTO | SCREEN AUTORESET <s> SCREENSPEED 1|2|4 [SAVE]\n"
       "Just talk: BMO listens by itself on the face page. Talk button = mute / unmute (from another page: back to\n"
       "the face, listening). Stop = stop everything");
 }
@@ -863,6 +864,16 @@ static void command(String cmd) {
   } else if (is("SCREEN")) {
     stopAll();
     Serial.printf("SCREEN RESTART %s\n", restartScreen() ? "ok" : "FAILED");
+  } else if (starts("SCREENSPEED")) {  // try a faster screen; SAVE keeps it after a restart
+    int mhz = arg(11).toInt();
+    if (mhz != 1 && mhz != 2 && mhz != 4) return (void)Serial.println("SCREENSPEED 1, 2 or 4 (MHz), then SAVE to keep it: SCREENSPEED 2 SAVE");
+    bool save = up.indexOf("SAVE") >= 0;
+    cfg.screenMHz = mhz;
+    if (save) saveSettings();
+    stopAll();
+    Serial.printf("SCREEN %d MHz %s: the screen is drawn again now\n", mhz, save ? "(saved)" : "(until a restart; add SAVE to keep it)");
+    restartScreen();
+    if (mhz > 1) Serial.println("Wrong colours, stripes or a sideways picture? SCREENSPEED 1 SAVE goes back to the proven speed.");
   } else if (starts("AUTORESET")) {
     cfg.autoReset = constrain(arg(9).toInt(), 0, 600);
     saveSettings();

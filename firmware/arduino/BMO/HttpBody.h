@@ -38,71 +38,137 @@ class BoundedSink : public Stream {
   void flush() override {}
 };
 
-static int bodyByte(WiFiClient* s, uint32_t idleMs) {  // -1: timeout, cancelled or closed
-  for (uint32_t t0 = millis();;) {
-    if (s->available() > 0) {
-      int c = s->read();
-      if (c >= 0) return c;
-    }
-    if (!s->connected() || netCancelled || millis() - t0 >= idleMs) return -1;
-    delay(2);
-  }
-}
-
-static bool bodyLine(WiFiClient* s, char* line, size_t cap, uint32_t idleMs) {  // up to '\n', '\r' dropped
-  size_t k = 0;
-  for (int c; (c = bodyByte(s, idleMs)) != '\n';) {
-    if (c < 0) return false;
-    if (c != '\r' && k + 1 < cap) line[k++] = (char)c;
-  }
-  line[k] = 0;
-  return true;
-}
-
-static bool bodyBlock(WiFiClient* s, BoundedSink& out, long n, uint32_t idleMs) {  // n < 0: until closed
-  uint8_t buf[1024];
-  uint32_t lastData = millis(), rested = millis();
-  while (n != 0) {
-    int a = s->available();
-    if (a > 0) {
-      size_t want = a > (int)sizeof(buf) ? sizeof(buf) : (size_t)a;
-      if (n > 0 && (long)want > n) want = (size_t)n;
-      int got = s->read(buf, want);
-      if (got > 0) {
-        if (out.write(buf, (size_t)got) != (size_t)got) return false;  // too long, or cancelled
-        if (n > 0) n -= got;
-        lastData = millis();
-        if (lastData - rested >= 100) delay(1), rested = millis();
-        continue;
-      }
-    }
-    if (!s->connected()) return n < 0;  // the server closed: the end of an unsized body
-    if (netCancelled || millis() - lastData >= idleMs) return false;
-    delay(2);
+// The body of the reply an HTTPClient has just received, read in pieces of any size: the bytes
+// of the body only (chunk sizes and their line ends are taken out).
+class BodyReader {
+ public:
+  BodyReader(HTTPClient& h, uint32_t idleMs) : s(h.getStreamPtr()), idle(idleMs) {
+    String te = h.header("Transfer-Encoding");  // collected by beginGateway / cameraCall
+    te.toLowerCase();
+    chunked = te.indexOf("chunked") >= 0;
+    left = chunked ? 0 : h.getSize();  // Content-Length; -1: until the server closes
+    bad = !s;
     rested = millis();
   }
-  return true;
+
+  // Up to n bytes into dst: how many (0 at the end of the body), or -1 (timeout, cancelled, a
+  // connection that closed early, a bad chunk size).
+  int some(uint8_t* dst, size_t n) {
+    if (bad) return -1;
+    if (ended || !n) return 0;
+    if (chunked && left == 0 && !nextChunk()) return bad ? -1 : 0;
+    if (!chunked && left == 0) return ended = true, 0;
+    size_t want = left > 0 && (long)n > left ? (size_t)left : n;
+    if (want > 4096) want = 4096;  // short reads, so the rest below comes often enough
+    for (uint32_t t0 = millis();;) {
+      int a = netCancelled ? 0 : s->available();
+      if (a > 0) {
+        int got = s->read(dst, want > (size_t)a ? (size_t)a : want);
+        if (got > 0) {
+          if (left > 0) left -= got;
+          if (millis() - rested >= 100) delay(1), rested = millis();  // let core 0 rest now and then
+          return got;
+        }
+      }
+      if (netCancelled) return bad = true, -1;
+      if (!s->connected()) {
+        if (!chunked && left < 0) return ended = true, 0;  // the end of an unsized body
+        return bad = true, -1;
+      }
+      if (millis() - t0 >= idle) return bad = true, -1;
+      delay(2);
+      rested = millis();
+    }
+  }
+
+  bool exact(uint8_t* dst, size_t n) {  // exactly n bytes, or false
+    while (n) {
+      int k = some(dst, n);
+      if (k <= 0) return bad = true, false;
+      dst += k;
+      n -= (size_t)k;
+    }
+    return true;
+  }
+
+  bool skip(size_t n) {
+    uint8_t junk[64];
+    while (n) {
+      size_t k = n < sizeof(junk) ? n : sizeof(junk);
+      if (!exact(junk, k)) return false;
+      n -= k;
+    }
+    return true;
+  }
+
+ private:
+  WiFiClient* s;
+  uint32_t idle, rested;
+  long left = 0;  // body bytes left: in this chunk (chunked), in the body (-1: until closed)
+  bool chunked = false, bad = false, ended = false, inChunk = false;
+
+  int byteWait() {  // one raw byte of the stream (chunk framing included), or -1
+    for (uint32_t t0 = millis();;) {
+      if (!netCancelled && s->available() > 0) {
+        int c = s->read();
+        if (c >= 0) return c;
+      }
+      if (netCancelled || !s->connected() || millis() - t0 >= idle) return -1;
+      delay(2);
+      rested = millis();
+    }
+  }
+  bool line(char* out, size_t cap) {  // up to '\n', '\r' dropped
+    size_t k = 0;
+    for (int c; (c = byteWait()) != '\n';) {
+      if (c < 0) return false;
+      if (c != '\r' && k + 1 < cap) out[k++] = (char)c;
+    }
+    out[k] = 0;
+    return true;
+  }
+  bool nextChunk() {  // false at the last chunk (ended) or on a fault (bad)
+    char ln[40];
+    if (inChunk && !line(ln, sizeof(ln))) return bad = true, false;  // the line end after a chunk
+    if (!line(ln, sizeof(ln))) return bad = true, false;
+    char* end = nullptr;
+    long n = strtol(ln, &end, 16);  // ";extensions" after the size are ignored
+    if (end == ln || n < 0) return bad = true, false;
+    inChunk = true;
+    if (n == 0) return ended = true, false;  // the last chunk (trailers are not read)
+    left = n;
+    return true;
+  }
+};
+
+// The whole body into out. Bytes read, or -1 (also when it is longer than out can hold).
+static int readBody(HTTPClient& h, BoundedSink& out, uint32_t idleMs) {
+  if (!out.bytes) return -1;
+  BodyReader body(h, idleMs);
+  for (;;) {
+    if (out.used == out.cap) {  // full: there must be nothing more
+      uint8_t one;
+      int k = body.some(&one, 1);
+      if (k != 0) out.overflow = true;
+      return k == 0 ? (int)out.used : -1;
+    }
+    int k = body.some(out.bytes + out.used, out.cap - out.used);
+    if (k < 0) return -1;
+    if (k == 0) return (int)out.used;
+    out.used += (size_t)k;
+  }
 }
 
-// The body of the reply h has just received, into out. Bytes read, or -1.
-static int readBody(HTTPClient& h, BoundedSink& out, uint32_t idleMs) {
-  WiFiClient* s = h.getStreamPtr();
-  if (!s) return -1;
-  String te = h.header("Transfer-Encoding");  // collected by beginGateway / cameraCall
-  te.toLowerCase();
-  bool ok = true;
-  if (te.indexOf("chunked") >= 0) {
-    char line[40];
-    for (;;) {
-      if (!bodyLine(s, line, sizeof(line), idleMs)) return -1;
-      char* end = nullptr;
-      long n = strtol(line, &end, 16);  // ";extensions" after the size are ignored
-      if (end == line || n < 0) return -1;
-      if (n == 0) break;  // the last chunk (trailers are not read)
-      if (!bodyBlock(s, out, n, idleMs) || !bodyLine(s, line, sizeof(line), idleMs)) return -1;
-    }
-  } else {
-    ok = bodyBlock(s, out, h.getSize(), idleMs);  // getSize() is -1 without Content-Length
-  }
-  return ok && !out.overflow ? (int)out.used : -1;
+// Turn replies with the voice inside (gateway 0.9+, docs/PROTOCOL.md "One connection per turn"):
+// "BMO2", then frames: a type byte, a 4-byte little-endian length, the data.
+static bool frameStart(BodyReader& b) {
+  uint8_t m[4];
+  return b.exact(m, 4) && !memcmp(m, "BMO2", 4);
+}
+static bool frameHead(BodyReader& b, char& type, uint32_t& len) {
+  uint8_t h[5];
+  if (!b.exact(h, 5)) return false;
+  type = (char)h[0];
+  len = h[1] | (uint32_t)h[2] << 8 | (uint32_t)h[3] << 16 | (uint32_t)h[4] << 24;
+  return true;
 }

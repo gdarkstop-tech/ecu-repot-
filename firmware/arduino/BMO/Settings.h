@@ -11,6 +11,7 @@ struct BmoSettings {
   int lang = LANG_AUTO, volume = 65, arVoice = kArabicVoiceDefault;
   int autoReset = 60;   // full screen restart every N seconds (0 = off)
   int driveSpeed = 50;  // top wheel power in percent
+  int screenMHz = 1;    // screen clock: 1 (proven on this robot's wires), 2 or 4 (SCREENSPEED, to try)
 };
 static BmoSettings cfg;
 
@@ -22,6 +23,8 @@ static void loadSettings() {
   cfg.arVoice = constrain(p.getInt("arvoice", kArabicVoiceDefault), 0, 3);
   cfg.autoReset = constrain(p.getInt("areset", 60), 0, 600);
   cfg.driveSpeed = constrain(p.getInt("speed", 50), 20, 100);
+  int mhz = p.getInt("screenmhz", 1);  // a new key: the old "spi" key is left alone
+  cfg.screenMHz = mhz == 2 || mhz == 4 ? mhz : 1;
   p.end();
 }
 
@@ -33,6 +36,7 @@ static void saveSettings() {
   p.putInt("arvoice", cfg.arVoice);
   p.putInt("areset", cfg.autoReset);
   p.putInt("speed", cfg.driveSpeed);
+  p.putInt("screenmhz", cfg.screenMHz);
   p.end();
 }
 

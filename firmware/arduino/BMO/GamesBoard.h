@@ -259,7 +259,7 @@ static void chessPiece(int x, int y, int p, uint16_t hole) {
     default:  // king: crown with a cross
       G->fillTriangle(cx - 9, y + 26, cx + 9, y + 26, cx, y + 13, c);
       G->fillRoundRect(cx - 8, y + 10, 17, 8, 3, c);
-      G->fillRect(cx - 1, y + 1, 3, 10, c);
+      G->fillRect(cx - 1, y + 2, 3, 9, c);  // (no piece reaches the 2-pixel cursor ring)
       G->fillRect(cx - 4, y + 4, 9, 3, c);
       break;
   }
@@ -273,9 +273,20 @@ static void drawChess(int16_t* cache) {
     bool target = targets && chess.legal(chessSel, i);
     int code = (p + 6) | (i == cursor) << 4 | (i == chessSel) << 5 | target << 6 | (i == chessFrom || i == chessTo) << 7;
     if (cache[i] == code) continue;
+    bool ringOnly = cache[i] >= 0 && (cache[i] ^ code) == 1 << 4;  // only the cursor came or went
+    bool dotOnly = cache[i] >= 0 && (cache[i] ^ code) == 1 << 6 && target;  // a move dot appears
     cache[i] = code;
     int x = BOARD_X + i % 8 * BOARD_S, y = BOARD_Y + i / 8 * BOARD_S;
     uint16_t bg = i == chessSel ? pick : (i == chessFrom || i == chessTo) ? last : (i / 8 + i % 8) % 2 ? dark : light;
+    if (dotOnly) {
+      G->fillCircle(p ? x + 6 : x + 17, p ? y + 6 : y + 17, p ? 4 : 5, p ? RED : YELLOW);
+      continue;
+    }
+    if (ringOnly) {
+      G->drawRect(x, y, BOARD_S, BOARD_S, i == cursor ? YELLOW : bg);
+      G->drawRect(x + 1, y + 1, BOARD_S - 2, BOARD_S - 2, i == cursor ? YELLOW : bg);
+      continue;
+    }
     G->fillRect(x, y, BOARD_S, BOARD_S, bg);
     if (p) chessPiece(x, y, p, bg);
     if (target) G->fillCircle(p ? x + 6 : x + 17, p ? y + 6 : y + 17, p ? 4 : 5, p ? RED : YELLOW);
@@ -371,16 +382,34 @@ static String reversiStat() {
   return "You " + String(reversiCount(1)) + " : " + String(reversiCount(2)) + " BMO" + (winner ? "" : player == 2 ? "  ..." : "");
 }
 
+// Only what changed in a square: its 2-pixel ring (the cursor), its disc, or its hint dot.
 static void drawReversi(int16_t* cache) {
+  uint16_t felt = c565(46, 110, 92);
   for (int i = 0; i < 64; i++) {
     bool hint = !winner && player == 1 && reversiFlips(i, 1, false);
-    int code = rv[i] | (i == cursor) << 2 | hint << 3;
-    if (cache[i] == code) continue;
+    int code = rv[i] | (i == cursor) << 2 | hint << 3, was = cache[i];
+    if (was == code) continue;
     cache[i] = code;
-    int x = BOARD_X + i % 8 * BOARD_S, y = BOARD_Y + i / 8 * BOARD_S;
-    G->fillRect(x, y, BOARD_S, BOARD_S, i == cursor ? WHITE : BG);
-    G->fillRect(x + 2, y + 2, BOARD_S - 4, BOARD_S - 4, c565(46, 110, 92));
-    if (rv[i]) G->fillCircle(x + 17, y + 17, 12, rv[i] == 1 ? YELLOW : RED);
-    else if (hint) G->fillCircle(x + 17, y + 17, 3, MINT);
+    int x = BOARD_X + i % 8 * BOARD_S, y = BOARD_Y + i / 8 * BOARD_S, s = BOARD_S;
+    uint16_t ring = i == cursor ? WHITE : BG, disc = rv[i] == 1 ? YELLOW : RED;
+    if (was < 0) {  // the whole square
+      G->fillRect(x, y, s, s, ring);
+      G->fillRect(x + 2, y + 2, s - 4, s - 4, felt);
+      if (rv[i]) G->fillCircle(x + 17, y + 17, 12, disc);
+      else if (hint) G->fillCircle(x + 17, y + 17, 3, MINT);
+      continue;
+    }
+    if ((was ^ code) & 4) {
+      G->fillRect(x, y, s, 2, ring);
+      G->fillRect(x, y + s - 2, s, 2, ring);
+      G->fillRect(x, y + 2, 2, s - 4, ring);
+      G->fillRect(x + s - 2, y + 2, 2, s - 4, ring);
+    }
+    if (rv[i] && (was & 3) != rv[i]) {
+      G->fillCircle(x + 17, y + 17, 12, disc);  // covers a hint dot too
+    } else if (!rv[i] && ((was & 3) || ((was >> 3) & 1) != hint)) {
+      if (was & 3) G->fillCircle(x + 17, y + 17, 12, felt);  // a new game: the disc goes
+      G->fillCircle(x + 17, y + 17, 3, hint ? MINT : felt);
+    }
   }
 }
